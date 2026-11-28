@@ -2,6 +2,7 @@ package dev.bullskanr.data
 
 import kotlin.test.Test
 import kotlin.test.assertEquals
+import kotlin.test.assertFailsWith
 import kotlin.test.assertNotEquals
 import kotlin.test.assertNull
 
@@ -48,5 +49,33 @@ class ProviderScopedTest {
         val before = p.map.toMap()
         ProviderScoped.migrateLegacy(p, "groq")
         assertEquals(before, p.map)
+    }
+
+    @Test fun `custom provider keys follow normalized https host and reject blank or non-https`() {
+        val slotA1 = ProviderScoped.keyName("custom", "https://LLM.Example.com/v1")
+        val slotA2 = ProviderScoped.keyName("custom", "https://llm.example.com/api/v2")
+        val slotB = ProviderScoped.keyName("custom", "https://other.example.com/v1")
+        assertEquals("hostedApiKey:custom:llm.example.com", slotA1)
+        assertEquals(slotA1, slotA2)
+        assertNotEquals(slotA1, slotB)
+        assertNull(ProviderScoped.keyName("custom", ""))
+        assertNull(ProviderScoped.keyName("custom", "http://llm.example.com/v1"))
+        assertFailsWith<IllegalArgumentException> { ProviderScoped.keyName("custom") }
+    }
+
+    @Test fun `legacy hostedApiKey custom migrates to host-scoped slot when customBaseUrl is valid https`() {
+        val p = MapPrefs("hostedApiKey:custom" to "iv:cipher", "hostedModel" to "llama")
+        ProviderScoped.migrateLegacy(p, "openai", "https://My.Server.local/v1")
+        assertEquals("iv:cipher", p.getString("hostedApiKey:custom:my.server.local"))
+        assertNull(p.getString("hostedApiKey:custom"))
+        assertEquals("llama", p.getString(ProviderScoped.modelPref("openai")))
+    }
+
+    @Test fun `legacy hostedApiKey and hostedApiKey custom are dropped when customBaseUrl is blank or non-https`() {
+        val p = MapPrefs("hostedApiKey" to "iv:single", "hostedApiKey:custom" to "iv:custom")
+        ProviderScoped.migrateLegacy(p, "custom", "http://insecure.local/v1")
+        assertNull(p.getString("hostedApiKey"))
+        assertNull(p.getString("hostedApiKey:custom"))
+        assertNull(p.getString("hostedApiKey:custom:insecure.local"))
     }
 }

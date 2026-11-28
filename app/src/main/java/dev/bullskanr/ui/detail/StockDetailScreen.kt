@@ -35,6 +35,7 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
 import dev.bullskanr.data.db.PriceEntity
 import dev.bullskanr.data.db.StorySummary
+import dev.bullskanr.domain.SafeUrls
 import dev.bullskanr.ui.components.HeroKeys
 import dev.bullskanr.ui.components.ScreenList
 import dev.bullskanr.ui.components.heroContainer
@@ -71,7 +72,8 @@ fun StockDetailScreen(
     val newsPage by vm.newsPage.collectAsStateWithLifecycle()
     val highlights by vm.newsHighlights.collectAsStateWithLifecycle()
     val uri = LocalUriHandler.current
-    val openStory: (StorySummary) -> Unit = remember(uri) { { s -> if (s.url.isNotBlank()) runCatching { uri.openUri(s.url) } } }
+    val openStory: (StorySummary) -> Unit =
+        remember(uri) { { s -> if (SafeUrls.isHttpUrl(s.url)) runCatching { uri.openUri(s.url.trim()) } } }
 
     var showNews by rememberSaveable(symbol) { mutableStateOf(false) }
     var editing by rememberSaveable { mutableStateOf(false) }

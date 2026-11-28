@@ -3,6 +3,7 @@ package dev.bullskanr.pipeline
 import dev.bullskanr.data.ProviderScoped
 import dev.bullskanr.data.SecretStore
 import dev.bullskanr.data.Settings
+import dev.bullskanr.ml.engine.CustomProviderKeys
 import dev.bullskanr.ml.engine.HostedConfig
 import dev.bullskanr.ml.engine.HostedModels
 import dev.bullskanr.ml.engine.OpenAiCompatEngine
@@ -18,17 +19,20 @@ class EngineProvider(
     private val secrets: SecretStore,
 ) {
     init {
-        secrets.migrateLegacy(settings.providerId)
+        secrets.migrateLegacy(settings.providerId, settings.customBaseUrl)
     }
 
-    /** API key of the selected provider; every provider keeps its own (encrypted) key. */
-    private fun keyName(providerId: String = settings.providerId) = ProviderScoped.keyName(providerId)
+    /** API key slot of [providerId]; `"custom"` is scoped to the normalized HTTPS host in `settings.customBaseUrl`. */
+    private fun keyName(providerId: String = settings.providerId): String? = ProviderScoped.keyName(providerId, settings.customBaseUrl)
 
-    private fun apiKey(): String? = secrets.get(keyName())
+    private fun apiKey(): String? = keyName()?.let { secrets.get(it) }
 
-    fun hasKey(providerId: String = settings.providerId) = secrets.has(keyName(providerId))
+    fun hasKey(providerId: String = settings.providerId): Boolean = keyName(providerId)?.let { secrets.has(it) } ?: false
 
-    fun saveKey(key: String?) = secrets.put(keyName(), key?.trim())
+    fun saveKey(key: String?) {
+        val name = keyName() ?: return
+        secrets.put(name, key?.trim())
+    }
 
     /** Providers that already have a saved key (shown on the Model tab). */
     fun providersWithKey(): Set<String> =
@@ -50,7 +54,7 @@ class EngineProvider(
         val key = apiKey()
         if (base.isBlank() || model.isBlank() || key.isNullOrBlank()) return null
         if (preset.needsAccountId && settings.accountId.isBlank()) return null
-        if (!base.startsWith("https://")) return null // keys only over HTTPS
+        if (CustomProviderKeys.normalizedHttpsHost(base) == null) return null // keys only over HTTPS with valid host
         val effort = ReasoningEffort.from(settings.reasoningEffort)
         return HostedConfig(base, key, model, preset.name, preset.extraParams, effort.wire, preset.reasoningStyle, effort.headroom)
     }
@@ -59,11 +63,29 @@ class EngineProvider(
     private fun missingConnectionSetting(): String? {
         val preset = Providers.byId(settings.providerId)
         return when {
-            preset.needsAccountId && settings.accountId.isBlank() -> "Enter your ${preset.name} account ID"
-            preset.id == "custom" && settings.customBaseUrl.isBlank() -> "Enter the base URL"
-            preset.id == "custom" && !settings.customBaseUrl.startsWith("https://") -> "The base URL must start with https://"
-            !hasKey() -> "Enter your API key"
-            else -> null
+            preset.needsAccountId && settings.accountId.isBlank() -> {
+                "Enter your ${preset.name} account ID"
+            }
+
+            preset.id == "custom" && settings.customBaseUrl.isBlank() -> {
+                "Enter the base URL"
+            }
+
+            preset.id == "custom" && !settings.customBaseUrl.trim().startsWith("https://", ignoreCase = true) -> {
+                "The base URL must start with https://"
+            }
+
+            preset.id == "custom" && CustomProviderKeys.normalizedHttpsHost(settings.customBaseUrl) == null -> {
+                "Enter a valid https:// base URL"
+            }
+
+            !hasKey() -> {
+                "Enter your API key"
+            }
+
+            else -> {
+                null
+            }
         }
     }
 

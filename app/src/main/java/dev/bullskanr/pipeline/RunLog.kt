@@ -1,6 +1,7 @@
 package dev.bullskanr.pipeline
 
 import android.util.Log
+import dev.bullskanr.BuildConfig
 import kotlin.coroutines.cancellation.CancellationException
 
 /** One run's log (saved with the run, shown under Schedule → Recent runs) and its warnings. Safe from parallel fetches. */
@@ -13,8 +14,9 @@ class RunLog(
     /** Warnings so far (failed sources and similar); the run itself carries on. */
     val warnings: List<String> get() = synchronized(this) { warningList.toList() }
 
+    /** Appends [msg] to the stored run log and mirrors it to logcat in debug builds only. */
     fun note(msg: String) {
-        Log.i(tag, msg)
+        if (BuildConfig.DEBUG) Log.i(tag, msg)
         synchronized(this) { lines.append(msg).append('\n') }
     }
 

@@ -12,6 +12,7 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ExperimentalMaterial3Api
@@ -26,6 +27,7 @@ import androidx.compose.material3.TextButton
 import androidx.compose.material3.TimePicker
 import androidx.compose.material3.rememberTimePickerState
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -34,6 +36,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.LifecycleResumeEffect
@@ -172,35 +175,47 @@ fun ScheduleScreen(
                 )
                 SourceLine("Market mood", "India VIX, Nifty 50 trend & drawdown, sector indices, FII/DII daily flows")
 
-                var showKeys by remember { mutableStateOf(s.marketauxKey.isNotBlank() || s.newsDataKey.isNotBlank()) }
-                TextButton(onClick = { showKeys = !showKeys }) {
+                var showKeys by remember { mutableStateOf(s.hasMarketauxKey || s.hasNewsDataKey || s.newsKeyLostMessage != null) }
+                var autoExpandedKeys by remember { mutableStateOf(showKeys) }
+                LaunchedEffect(s.hasMarketauxKey, s.hasNewsDataKey, s.newsKeyLostMessage) {
+                    if (!autoExpandedKeys && (s.hasMarketauxKey || s.hasNewsDataKey || s.newsKeyLostMessage != null)) {
+                        showKeys = true
+                        autoExpandedKeys = true
+                    }
+                }
+                TextButton(onClick = {
+                    autoExpandedKeys = true
+                    showKeys = !showKeys
+                }) {
                     Text(if (showKeys) "Hide optional extra sources" else "Optional: add more news APIs")
                 }
                 if (showKeys) {
                     Hint(
-                        "Not needed. These are extra aggregators that require a free personal key (sign up at marketaux.com / newsdata.io). Leave blank to keep them off. Keys stay on this phone.",
+                        "Not needed. These are extra aggregators that require a free personal key (sign up at marketaux.com / newsdata.io). Keys are stored encrypted on this phone.",
                     )
-                    var mk by remember(s.marketauxKey) { mutableStateOf(s.marketauxKey) }
-                    var nk by remember(s.newsDataKey) { mutableStateOf(s.newsDataKey) }
-                    OutlinedTextField(
-                        mk,
-                        { mk = it },
-                        label = { Text("Marketaux key (optional)") },
-                        singleLine = true,
-                        visualTransformation = PasswordVisualTransformation(),
-                        modifier = Modifier.fillMaxWidth(),
+                    s.newsKeyLostMessage?.let { lostMsg ->
+                        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            Text(
+                                lostMsg,
+                                color = MaterialTheme.colorScheme.error,
+                                style = MaterialTheme.typography.bodySmall,
+                                modifier = Modifier.weight(1f),
+                            )
+                            TextButton(onClick = vm::dismissNewsKeyLost) { Text("Dismiss") }
+                        }
+                    }
+                    NewsKeySection(
+                        providerLabel = "Marketaux",
+                        hasKey = s.hasMarketauxKey,
+                        onSave = vm::saveMarketauxKey,
+                        onRemove = vm::removeMarketauxKey,
                     )
-                    OutlinedTextField(
-                        nk,
-                        { nk = it },
-                        label = { Text("NewsData.io key (optional)") },
-                        singleLine = true,
-                        visualTransformation = PasswordVisualTransformation(),
-                        modifier = Modifier.fillMaxWidth(),
+                    NewsKeySection(
+                        providerLabel = "NewsData.io",
+                        hasKey = s.hasNewsDataKey,
+                        onSave = vm::saveNewsDataKey,
+                        onRemove = vm::removeNewsDataKey,
                     )
-                    Button(onClick = {
-                        vm.saveNewsKeys(mk, nk)
-                    }) { Text("Save") }
                 }
             }
         }
@@ -234,6 +249,91 @@ fun ScheduleScreen(
             },
             dismissButton = { TextButton(onClick = { picking = false }) { Text("Cancel") } },
             text = { TimePicker(state) },
+        )
+    }
+}
+
+@Composable
+private fun NewsKeySection(
+    providerLabel: String,
+    hasKey: Boolean,
+    onSave: (String) -> Unit,
+    onRemove: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    var editing by remember { mutableStateOf(false) }
+    var draft by remember { mutableStateOf("") }
+    var confirmingRemove by remember { mutableStateOf(false) }
+
+    LaunchedEffect(hasKey) {
+        if (!hasKey) editing = false
+    }
+
+    Column(modifier = modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+        if (hasKey && !editing) {
+            Text("$providerLabel key", style = MaterialTheme.typography.bodyMedium, fontWeight = FontWeight.Medium)
+            Hint("Saved (encrypted on this phone)")
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                OutlinedButton(onClick = {
+                    draft = ""
+                    editing = true
+                }) { Text("Replace") }
+                TextButton(onClick = { confirmingRemove = true }) {
+                    Text("Remove", color = MaterialTheme.colorScheme.error)
+                }
+            }
+        } else {
+            OutlinedTextField(
+                value = draft,
+                onValueChange = { draft = it },
+                label = { Text(if (editing) "New $providerLabel key" else "$providerLabel key (optional)") },
+                singleLine = true,
+                keyboardOptions =
+                    KeyboardOptions(
+                        autoCorrectEnabled = false,
+                        keyboardType = KeyboardType.Password,
+                    ),
+                visualTransformation = PasswordVisualTransformation(),
+                supportingText = {
+                    Text("Stored encrypted with the phone's secure hardware; never shown again or backed up")
+                },
+                modifier = Modifier.fillMaxWidth(),
+            )
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                Button(
+                    onClick = {
+                        onSave(draft)
+                        draft = ""
+                        editing = false
+                    },
+                    enabled = draft.isNotBlank(),
+                ) { Text("Save") }
+                if (editing) {
+                    TextButton(onClick = {
+                        draft = ""
+                        editing = false
+                    }) { Text("Cancel") }
+                }
+            }
+        }
+    }
+
+    if (confirmingRemove) {
+        AlertDialog(
+            onDismissRequest = { confirmingRemove = false },
+            title = { Text("Remove $providerLabel key?") },
+            text = { Text("BullSkanr will stop fetching news from $providerLabel until you enter a key again.") },
+            confirmButton = {
+                TextButton(onClick = {
+                    confirmingRemove = false
+                    draft = ""
+                    editing = false
+                    onRemove()
+                }) { Text("Remove", color = MaterialTheme.colorScheme.error) }
+            },
+            dismissButton = {
+                TextButton(onClick = { confirmingRemove = false }) { Text("Cancel") }
+            },
         )
     }
 }

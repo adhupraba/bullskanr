@@ -1,18 +1,13 @@
 package dev.bullskanr.ui.model
 
-import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.text.KeyboardOptions
-import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
@@ -37,7 +32,6 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
 import dev.bullskanr.ml.engine.Providers
@@ -48,19 +42,26 @@ import dev.bullskanr.ui.theme.gainColor
 import java.time.LocalDate
 import java.time.ZoneId
 
+private const val MODE_COUNT = 2
+private const val CLOUDFLARE_NEURONS_PER_M_IN = 31_818.0
+private const val CLOUDFLARE_NEURONS_PER_M_OUT = 68_182.0
+private const val ONE_MILLION = 1e6
+
 // ───────────────────────── hosted model ─────────────────────────
 
+/** Toggle card letting the user choose between on-device and hosted news reading. */
 @Composable
 internal fun WhereCard(
     h: HostedState,
     actions: HostedModelActions,
-) = SectionCard(title = "Where news is read") {
+    modifier: Modifier = Modifier,
+) = SectionCard(modifier, title = "Where news is read") {
     SingleChoiceSegmentedButtonRow(Modifier.fillMaxWidth()) {
         listOf("ON_DEVICE" to "On this phone", "HOSTED" to "Hosted model").forEachIndexed { i, (k, label) ->
             SegmentedButton(
                 selected = h.mode == k,
                 onClick = { actions.setLlmMode(k) },
-                shape = SegmentedButtonDefaults.itemShape(i, 2),
+                shape = SegmentedButtonDefaults.itemShape(i, MODE_COUNT),
             ) { Text(label) }
         }
     }
@@ -73,21 +74,20 @@ internal fun WhereCard(
     )
 }
 
+/** Configuration card for OpenAI-compatible hosted providers: provider, model, key, fallback, and test. */
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
 internal fun HostedCard(
     h: HostedState,
     actions: HostedModelActions,
+    modifier: Modifier = Modifier,
 ) {
-    val preset =
-        Providers
-            .byId(h.providerId)
+    val preset = Providers.byId(h.providerId)
     // Text fields own their text while typing; keying them on the saved value made a stale state emission
     // reset the field mid-typing and drop characters. Re-read only when the provider changes.
     var account by remember { mutableStateOf(h.accountId) }
     var baseUrl by remember { mutableStateOf(h.baseUrl) }
     var model by remember(h.providerId) { mutableStateOf(h.model) }
-    var key by remember(h.providerId) { mutableStateOf("") }
     // IDs and URLs must reach the provider exactly as typed: no autocorrect or auto-space after "." (gpt-4.1).
     val idKeyboard =
         KeyboardOptions(
@@ -95,11 +95,16 @@ internal fun HostedCard(
             keyboardType = KeyboardType.Uri,
         )
     var picking by remember { mutableStateOf(false) }
-    SectionCard(title = "Hosted model (OpenAI-compatible)") {
+
+    SectionCard(modifier, title = "Hosted model (OpenAI-compatible)") {
         Text("Provider", style = MaterialTheme.typography.titleSmall)
         FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             Providers.all.forEach { p ->
-                FilterChip(selected = p.id == h.providerId, onClick = { actions.setProvider(p.id) }, label = { Text(p.name) })
+                FilterChip(
+                    selected = p.id == h.providerId,
+                    onClick = { actions.setProvider(p.id) },
+                    label = { Text(p.name) },
+                )
             }
         }
         Hint(preset.note)
@@ -126,9 +131,7 @@ internal fun HostedCard(
                 supportingText = { Text("Shown in your Cloudflare dashboard URL and on the Workers AI page") },
             )
         }
-        if (preset.id ==
-            "custom"
-        ) {
+        if (preset.id == "custom") {
             OutlinedTextField(
                 baseUrl,
                 {
@@ -167,38 +170,13 @@ internal fun HostedCard(
             }) { Text("Pick from provider's model list") }
         }
 
-        if (h.hasKey) {
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                Text(
-                    "${preset.name} API key saved (encrypted on this phone)",
-                    style = MaterialTheme.typography.bodyMedium,
-                    modifier = Modifier.weight(1f),
-                )
-                TextButton(onClick = actions::clearKey) { Text("Replace") }
-            }
-        } else {
-            OutlinedTextField(
-                key,
-                { key = it },
-                singleLine = true,
-                label = { Text("${preset.name} API key") },
-                modifier = Modifier.fillMaxWidth(),
-                // Password keyboard: the IME must not learn or suggest the key.
-                keyboardOptions =
-                    KeyboardOptions(
-                        autoCorrectEnabled = false,
-                        keyboardType = KeyboardType.Password,
-                    ),
-                visualTransformation =
-                    androidx.compose.ui.text.input
-                        .PasswordVisualTransformation(),
-                supportingText = { Text("Stored encrypted with the phone's secure hardware; never shown again or backed up") },
-            )
-            Button(onClick = {
-                actions.saveKey(key)
-                key = ""
-            }, enabled = key.isNotBlank()) { Text("Save key") }
-        }
+        HostedKeySection(
+            providerId = h.providerId,
+            providerName = preset.name,
+            hasKey = h.hasKey,
+            onSaveKey = actions::saveKey,
+            onClearKey = actions::clearKey,
+        )
 
         Row(verticalAlignment = Alignment.CenterVertically) {
             Column(Modifier.weight(1f)) {
@@ -230,10 +208,7 @@ internal fun HostedCard(
         }
 
         h.usage?.let { u ->
-            val today =
-                LocalDate
-                    .now(ZoneId.of("Asia/Kolkata"))
-                    .toString()
+            val today = LocalDate.now(ZoneId.of("Asia/Kolkata")).toString()
             if (u.day == today && u.requestsDay > 0) {
                 HorizontalDivider(Modifier.padding(vertical = 4.dp))
                 Text("Usage", style = MaterialTheme.typography.titleSmall)
@@ -246,100 +221,53 @@ internal fun HostedCard(
                     ),
                 )
                 if (preset.id == "cloudflare" && (h.model.isBlank() || h.model == "@cf/openai/gpt-oss-120b")) {
-                    val neurons = u.dayIn * 31_818.0 / 1e6 + u.dayOut * 68_182.0 / 1e6
+                    val neurons =
+                        u.dayIn * CLOUDFLARE_NEURONS_PER_M_IN / ONE_MILLION + u.dayOut * CLOUDFLARE_NEURONS_PER_M_OUT / ONE_MILLION
                     Hint("About %,.0f of today's 10,000 free neurons used (resets 05:30 IST).".format(neurons))
                 }
             }
         }
     }
+
     if (picking) {
-        var filter by remember { mutableStateOf("") }
-        AlertDialog(
-            onDismissRequest = { picking = false },
-            title = { Text("Models from ${preset.name}") },
-            text = {
-                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    when {
-                        h.modelsLoading -> {
-                            LinearProgressIndicator(Modifier.fillMaxWidth())
-                            Hint("Loading models…")
-                        }
-
-                        h.modelsError != null -> {
-                            Text(
-                                "Couldn't load the model list: ${h.modelsError}",
-                                style = MaterialTheme.typography.bodySmall,
-                                color = MaterialTheme.colorScheme.error,
-                            )
-                            Hint("You can still type the model ID in the Model field.")
-                        }
-
-                        h.models.isEmpty() -> {
-                            Hint("${preset.name} returned no chat models. Type the model ID in the Model field instead.")
-                        }
-
-                        else -> {
-                            if (h.models.size > 10) {
-                                OutlinedTextField(
-                                    filter,
-                                    { filter = it },
-                                    singleLine = true,
-                                    label = { Text("Search ${h.models.size} models") },
-                                    modifier = Modifier.fillMaxWidth(),
-                                )
-                            }
-                            val shown = h.models.filter { filter.isBlank() || it.contains(filter.trim(), ignoreCase = true) }
-                            LazyColumn(Modifier.heightIn(max = 420.dp)) {
-                                items(shown) { id ->
-                                    Text(
-                                        id,
-                                        style = MaterialTheme.typography.bodyMedium,
-                                        fontWeight = if (id == h.model) FontWeight.Bold else null,
-                                        modifier =
-                                            Modifier
-                                                .fillMaxWidth()
-                                                .clickable {
-                                                    model = id
-                                                    actions.setHostedModel(id)
-                                                    picking = false
-                                                }.padding(vertical = 10.dp),
-                                    )
-                                }
-                            }
-                        }
-                    }
-                }
+        HostedModelPickerDialog(
+            providerName = preset.name,
+            currentModel = h.model,
+            models = h.models,
+            loading = h.modelsLoading,
+            error = h.modelsError,
+            onRetry = actions::loadModelList,
+            onPick = { id ->
+                model = id
+                actions.setHostedModel(id)
+                picking = false
             },
-            confirmButton = {
-                Row {
-                    if (h.modelsError != null) TextButton(onClick = actions::loadModelList) { Text("Retry") }
-                    TextButton(onClick = { picking = false }) { Text("Close") }
-                }
-            },
+            onDismiss = { picking = false },
         )
     }
 }
 
+/** Dropdown for choosing the hosted model's reasoning effort level. */
 @Composable
 internal fun ReasoningDropdown(
     current: String,
     onPick: (String) -> Unit,
+    modifier: Modifier = Modifier,
 ) {
     var expanded by remember { mutableStateOf(false) }
-    val selected =
-        ReasoningEffort
-            .from(current)
-    ExposedDropdownMenuBox(expanded = expanded, onExpandedChange = { expanded = it }) {
+    val selected = ReasoningEffort.from(current)
+    ExposedDropdownMenuBox(
+        expanded = expanded,
+        onExpandedChange = { expanded = it },
+        modifier = modifier,
+    ) {
         OutlinedTextField(
             value = selected.label,
             onValueChange = {},
             readOnly = true,
             singleLine = true,
             label = { Text("Reasoning effort") },
-            trailingIcon = {
-                ExposedDropdownMenuDefaults
-                    .TrailingIcon(expanded)
-            },
+            trailingIcon = { ExposedDropdownMenuDefaults.TrailingIcon(expanded) },
             supportingText = {
                 Text(
                     "Higher effort can help with tricky calls such as world events, but is slower and uses more tokens. Levels a model doesn't support fall back to the provider default.",

@@ -27,8 +27,10 @@ class AppGraph(
     /** Versioned scoring parameters (core/src/main/resources/scoring_config.json). */
     val config: ScoringConfig by lazy { ScoringConfig.loadDefault() }
 
-    /** Hosted-model API keys, encrypted with the Android Keystore. */
-    val secrets: SecretStore by lazy { SecretStore(app) }
+    /** API keys (hosted models and optional news APIs), encrypted with the Android Keystore. */
+    val secrets: SecretStore by lazy {
+        SecretStore(app).also { settings.migrateNewsKeysTo(it) }
+    }
 
     /** Builds the hosted or on-device model the user chose. */
     val engines: EngineProvider by lazy { EngineProvider(settings, secrets) }
