@@ -15,7 +15,21 @@ OUT="$ROOT/app/src/main/baseline-prof.txt"
 
 # Release without R8 (build type "profiling"), so the recorded names are readable; R8 maps them at release build.
 "${GRADLE[@]}" -q :app:assembleProfiling
-"$ADB" install -r "$ROOT/app/build/outputs/apk/profiling/app-profiling.apk"
+PROF_DIR="$ROOT/app/build/outputs/apk/profiling"
+ABI="$("$ADB" shell getprop ro.product.cpu.abi | tr -d '\r')"
+PROF_APK="$(python3 - "$PROF_DIR/output-metadata.json" "$ABI" <<'PY'
+import json, sys
+elements = json.load(open(sys.argv[1])).get("elements", [])
+abi = sys.argv[2]
+print(
+    next(
+        (e["outputFile"] for e in elements if any(f.get("filterType") == "ABI" and f.get("value") == abi for f in e.get("filters", []))),
+        None,
+    ) or next((e["outputFile"] for e in elements if e.get("type") == "UNIVERSAL"), elements[0]["outputFile"]),
+)
+PY
+)"
+"$ADB" install -r "$PROF_DIR/$PROF_APK"
 # Start from an empty profile with nothing precompiled, so everything the journeys run gets recorded.
 "$ADB" shell cmd package compile --reset "$PKG" >/dev/null
 python3 "$ROOT/scripts/device/journeys.py" "${1:-3}"

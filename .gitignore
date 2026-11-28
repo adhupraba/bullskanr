@@ -12,3 +12,6 @@ docs/HANDOFF.md
 .tools/
 .claude/settings.local.json
 __pycache__
+*.jks
+*.keystore
+keystore.properties

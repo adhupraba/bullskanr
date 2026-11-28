@@ -6,4 +6,4 @@ set -euo pipefail
 source "$(dirname "${BASH_SOURCE[0]}")/env.sh"
 if [[ "${1:-}" == "--fix" ]]; then "${GRADLE[@]}" -q spotlessApply; fi
 "${GRADLE[@]}" -q spotlessCheck :core:test :tools:test :app:testDebugUnitTest :app:assembleRelease
-echo "OK: formatted, tests pass, release APK at app/build/outputs/apk/release/app-release.apk"
+echo "OK: formatted, tests pass, release APKs in app/build/outputs/apk/release/"

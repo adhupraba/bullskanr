@@ -1,8 +1,21 @@
-# LiteRT-LM: JNI entry points + reflection (Gson, kotlin-reflect tool calling). Keep intact.
--keep class com.google.ai.edge.litertlm.** { *; }
--keep class com.google.ai.edge.litert.** { *; }
--keep class com.google.gson.** { *; }
+# LiteRT-LM: keep native methods and all JNI callback/config/model types referenced by
+# liblitertlm_jni.so & liblitert_jni.so (native code calls GetMethodID on config/data parameters
+# like SamplerConfig and ThinkingConfig, not only FindClass).
+# Unused transitive modules (kotlin-reflect, Play AI/Asset Delivery) are excluded in build.gradle.kts.
+-keep class com.google.ai.edge.litertlm.** {
+    *;
+}
+-keepclasseswithmembers class com.google.ai.edge.litert.** {
+    native <methods>;
+}
+-keep class com.google.ai.edge.litert.LiteRtException { *; }
+-keep class com.google.ai.edge.litert.TensorBufferRequirements { *; }
+-keep class com.google.ai.edge.litert.TensorType { *; }
+-keep class com.google.ai.edge.litert.TensorType$* { *; }
 -dontwarn com.google.ai.edge.**
+-dontwarn kotlin.reflect.**
+-dontwarn com.google.android.play.**
+-dontwarn com.google.android.gms.**
 -keepattributes *Annotation*, Signature, InnerClasses, EnclosingMethod, RuntimeVisibleAnnotations
 
 # kotlinx.serialization (generated serializers for our @Serializable classes)
