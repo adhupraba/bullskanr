@@ -46,6 +46,7 @@ class OpenAiCompatEngine(
             // Set while retrying once without the reasoning effort after a 400 that named nothing we could fix.
             var probe: Pair<WireCaps, HostedException>? = null
             while (true) {
+                checkBudget(request.deadlineMs)
                 attempt++
                 val used = probe?.first ?: caps
                 val t0 = System.nanoTime()
@@ -61,7 +62,7 @@ class OpenAiCompatEngine(
                     )
                 val parsed =
                     try {
-                        ChatCompletions.parseResponse(post(body))
+                        ChatCompletions.parseResponse(post(body, request.deadlineMs))
                     } catch (e: HostedException) {
                         // Failed without the effort too: the effort wasn't the cause, so report the original error and keep it on.
                         probe?.let { throw it.second }
@@ -95,11 +96,14 @@ class OpenAiCompatEngine(
                         when {
                             // Wait at least as long as the provider asks (it's a per-minute limit), and back off between attempts.
                             e.kind == HostedException.Kind.RATE_LIMIT && attempt <= 4 -> {
-                                delay(maxOf(e.retryAfterMs ?: 0, 2_000L * attempt).coerceAtMost(65_000))
+                                delayWithinBudget(
+                                    maxOf(e.retryAfterMs ?: 0, 2_000L * attempt).coerceAtMost(MAX_RATE_LIMIT_WAIT_MS),
+                                    request.deadlineMs,
+                                )
                             }
 
                             (e.kind == HostedException.Kind.SERVER || e.kind == HostedException.Kind.NETWORK) && attempt <= 3 -> {
-                                delay(1_500L * attempt)
+                                delayWithinBudget(1_500L * attempt, request.deadlineMs)
                             }
 
                             else -> {
@@ -144,7 +148,44 @@ class OpenAiCompatEngine(
             error("unreachable")
         }
 
-    private fun post(body: String): String {
+    private fun checkBudget(deadlineMs: Long?): Long? {
+        if (deadlineMs == null) return null
+        val remaining = deadlineMs - System.currentTimeMillis()
+        if (remaining <= 0) {
+            throw HostedException(HostedException.Kind.RATE_LIMIT, BUDGET_REACHED_MESSAGE)
+        }
+        return remaining
+    }
+
+    private suspend fun delayWithinBudget(
+        waitMs: Long,
+        deadlineMs: Long?,
+    ) {
+        if (deadlineMs == null) {
+            delay(waitMs)
+            return
+        }
+        val remaining = checkBudget(deadlineMs)!!
+        if (waitMs >= remaining) {
+            throw HostedException(HostedException.Kind.RATE_LIMIT, BUDGET_REACHED_MESSAGE)
+        }
+        delay(waitMs.coerceAtMost(remaining))
+    }
+
+    private fun clientForCall(deadlineMs: Long?): OkHttpClient {
+        val remaining = checkBudget(deadlineMs) ?: return client
+        val configured = client.callTimeoutMillis
+        if (configured != 0 && remaining >= configured) return client
+        return client
+            .newBuilder()
+            .callTimeout(remaining.coerceAtLeast(MIN_CALL_TIMEOUT_MS), TimeUnit.MILLISECONDS)
+            .build()
+    }
+
+    private suspend fun post(
+        body: String,
+        deadlineMs: Long?,
+    ): String {
         val req =
             Request
                 .Builder()
@@ -153,7 +194,7 @@ class OpenAiCompatEngine(
                 .header("Content-Type", "application/json")
                 .post(body.toRequestBody(JSON))
                 .build()
-        return HostedErrors.execute(client, req)
+        return HostedErrors.execute(clientForCall(deadlineMs), req)
     }
 
     override fun close() {}
@@ -161,6 +202,9 @@ class OpenAiCompatEngine(
     companion object {
         private val JSON = "application/json".toMediaType()
         private const val MAX_BUDGET = 32_768
+        private const val MAX_RATE_LIMIT_WAIT_MS = 65_000L
+        private const val MIN_CALL_TIMEOUT_MS = 1_000L
+        internal const val BUDGET_REACHED_MESSAGE = "Tagging time budget reached"
 
         val defaultClient: OkHttpClient =
             OkHttpClient

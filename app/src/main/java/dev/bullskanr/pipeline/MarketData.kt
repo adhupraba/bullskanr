@@ -10,7 +10,7 @@ import dev.bullskanr.data.db.PriceHistoryEntity
 import dev.bullskanr.data.sources.nse.NseClient
 import dev.bullskanr.domain.engine.PricePoint
 import dev.bullskanr.domain.macro.RegimeInputs
-import java.time.DayOfWeek
+import dev.bullskanr.domain.runCatchingCancellable
 import java.time.LocalDate
 
 /**
@@ -29,13 +29,17 @@ class MarketData(
         const val INDEX_HISTORY_DAYS = 400L
     }
 
-    private fun weekdays(
+    /**
+     * Generates candidate calendar dates from [to] back to [from], including weekends so special
+     * weekend sessions (e.g. Muhurat trading, Budget-day Saturdays) are discovered; non-trading days
+     * 404 once and are cached in [Settings.noDataDates].
+     */
+    internal fun candidateDates(
         from: LocalDate,
         to: LocalDate,
     ): List<LocalDate> =
         generateSequence(to) { it.minusDays(1) }
             .takeWhile { !it.isBefore(from) }
-            .filter { it.dayOfWeek != DayOfWeek.SATURDAY && it.dayOfWeek != DayOfWeek.SUNDAY }
             .toList()
 
     /**
@@ -52,17 +56,21 @@ class MarketData(
 
         // Price history (all symbols per day, so newly added stocks already have history).
         val have = db.market().priceDates(today.minusDays(PRICE_HISTORY_DAYS).toString()).toSet()
-        val missing = weekdays(today.minusDays(PRICE_HISTORY_DAYS), today).filter { it.toString() !in have && it.toString() !in holidays }
+        val missing =
+            candidateDates(today.minusDays(PRICE_HISTORY_DAYS), today).filter {
+                it.toString() !in have && it.toString() !in holidays
+            }
         var fetched = 0
         var latestDay: LocalDate? = have.maxOrNull()?.let(LocalDate::parse)
         for (d in missing.take(maxDays)) {
             val rows =
-                runCatching { nse.bhavcopy(d) }.getOrElse {
+                runCatchingCancellable { nse.bhavcopy(d) }.getOrElse {
                     log += "bhavcopy $d: ${it.message}"
                     continue
                 }
             if (rows == null) {
-                if (d.isBefore(today)) holidays += d.toString() // past date without a file = market holiday
+                // Only HTTP 404 returns null; past dates without an archive are market holidays.
+                if (d.isBefore(today)) holidays += d.toString()
                 continue
             }
             db.withTransaction {
@@ -100,18 +108,19 @@ class MarketData(
         // Index history (Nifty 50, India VIX, sector indices).
         val haveIdx = db.market().indexDates(today.minusDays(INDEX_HISTORY_DAYS).toString()).toSet()
         val missingIdx =
-            weekdays(today.minusDays(INDEX_HISTORY_DAYS), today).filter {
+            candidateDates(today.minusDays(INDEX_HISTORY_DAYS), today).filter {
                 it.toString() !in haveIdx &&
                     it.toString() !in holidays
             }
         var idxFetched = 0
         for (d in missingIdx.take(maxDays * 2)) { // files are small (~18 KB)
             val rows =
-                runCatching { nse.indexCloses(d) }.getOrElse {
+                runCatchingCancellable { nse.indexCloses(d) }.getOrElse {
                     log += "indices $d: ${it.message}"
                     continue
                 }
             if (rows == null) {
+                // Only HTTP 404 returns null; non-404 errors and HTML challenge pages throw instead.
                 if (d.isBefore(today)) holidays += d.toString()
                 continue
             }
@@ -121,12 +130,14 @@ class MarketData(
         log += "Index history: +$idxFetched days (${missingIdx.size - idxFetched} still missing)"
         settings.noDataDates = holidays.filter { LocalDate.parse(it).isAfter(today.minusDays(INDEX_HISTORY_DAYS + 5)) }.toSet()
 
-        runCatching { nse.fiiDii() }
+        runCatchingCancellable { nse.fiiDii() }
             .onSuccess { rows ->
                 db.market().upsertFlows(rows.map { FlowEntity(it.date.toString(), it.category, it.netCrore) })
                 log +=
                     "FII/DII flows: ${rows.size} rows"
-            }.onFailure { log += "FII/DII flows: ${it.message}" }
+            }.onFailure {
+                log += "FII/DII flows: ${it.message}"
+            }
         return log
     }
 

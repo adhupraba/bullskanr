@@ -229,13 +229,18 @@ class StocksViewModel(
 
     fun runNow() = RunScheduler.runNow(getApplication(), "manual")
 
-    /** Stops whatever is running; background jobs stay scheduled for their next turn. */
-    fun cancelRun() =
-        when (runStatus.value.mode) {
+    /** Stops whatever is running (plus any queued full run); background jobs stay scheduled for their next turn. */
+    fun cancelRun() {
+        val status = runStatus.value
+        when (status.mode) {
             RunMode.FULL -> RunScheduler.cancel(getApplication())
             RunMode.CATCH_UP -> RunScheduler.stopBackground(getApplication(), CATCHUP_WORK)
             RunMode.WATCH -> RunScheduler.stopBackground(getApplication(), WATCH_WORK)
         }
+        if (status.mode != RunMode.FULL && status.hasQueuedFull) {
+            RunScheduler.cancel(getApplication())
+        }
+    }
 
     internal companion object {
         private val WHILE_SUBSCRIBED = SharingStarted.WhileSubscribed(5_000)

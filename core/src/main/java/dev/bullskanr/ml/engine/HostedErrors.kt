@@ -21,20 +21,29 @@ object HostedErrors {
     /** Asking to wait longer than this means the usage allowance is used up for now. */
     private const val LONG_WAIT_MS = 5 * 60_000L
 
+    /** Default maximum response size for hosted LLM/model-list calls (2 MiB). */
+    private const val DEFAULT_MAX_BYTES = 2L * 1024 * 1024
+
     /** Runs a request and returns the body, or throws a classified [HostedException]. */
-    internal fun execute(
+    internal suspend fun execute(
         client: OkHttpClient,
         req: Request,
+        maxBytes: Long = DEFAULT_MAX_BYTES,
     ): String {
         val resp =
             try {
-                client.newCall(req).execute()
+                client.newCall(req).awaitResponse()
             } catch (e: IOException) {
                 throw HostedException(HostedException.Kind.NETWORK, "Network error: ${e.message}")
             }
-        resp.use { r ->
-            val text = r.body.string()
-            if (r.isSuccessful) return text
+        return resp.use { r ->
+            val text =
+                try {
+                    readTextBounded(r.body, maxBytes)
+                } catch (e: IOException) {
+                    throw HostedException(HostedException.Kind.NETWORK, "Network error: ${e.message}")
+                }
+            if (r.isSuccessful) return@use text
             val msg = errorMessage(text) ?: "HTTP ${r.code}"
             val retryAfter = r.header("Retry-After")?.toDoubleOrNull()?.let { (it * 1000).toLong() } ?: retryHintMs(msg)
             val kind = classify(r.code, msg, retryAfter)

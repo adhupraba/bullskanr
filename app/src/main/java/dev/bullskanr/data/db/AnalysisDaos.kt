@@ -68,11 +68,18 @@ interface RunDao {
     fun observeLatestStartedAt(): Flow<Long?>
 
     /**
-     * Rows still "RUNNING" from a previous process were killed (app update, force-stop, reboot).
+     * Rows still "RUNNING" from before this process started ([beforeMillis]) were killed (app update, force-stop, reboot).
      * finishedAt stays empty: when it actually stopped is unknown, so no duration is shown.
      */
-    @Query("UPDATE runs SET status = :status WHERE status = 'RUNNING'")
-    suspend fun markInterrupted(status: String = "Interrupted (the app was updated or closed)")
+    @Query("UPDATE runs SET status = :status WHERE status = 'RUNNING' AND startedAt < :beforeMillis")
+    suspend fun markInterrupted(
+        beforeMillis: Long,
+        status: String = "Interrupted (the app was updated or closed)",
+    )
+
+    /** Latest full run start time, ignoring background catch-up and watch runs. */
+    @Query("SELECT MAX(startedAt) FROM runs WHERE trigger NOT LIKE '%catch_up%' AND trigger NOT LIKE '%watch%'")
+    suspend fun latestFullStartedAt(): Long?
 
     @Query("DELETE FROM runs WHERE id = :id")
     suspend fun delete(id: Long)

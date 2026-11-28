@@ -51,6 +51,14 @@ class ScoringService(
     private val day = 86_400_000L
 
     companion object {
+        internal const val ALERT_MAX_AGE_MS = 48 * 3_600_000L
+
+        /** Alerts fire only for recently discovered stories so catch-up doesn't resurface old news. */
+        internal fun isAlertFresh(
+            firstSeen: Long,
+            nowMillis: Long,
+        ): Boolean = nowMillis - firstSeen in 0..ALERT_MAX_AGE_MS
+
         fun macroShocks(stories: List<StoryEntity>): List<MacroShock> = stories.flatMap(::parseMacroShocks)
 
         /** Parses stored macro factor moves for any [MacroStoryFields] (full [StoryEntity] or UI summary projection). */
@@ -91,7 +99,8 @@ class ScoringService(
     }
 
     /**
-     * Scores every tracked stock and stores one new signal each (an analysis run).
+     * Scores every tracked stock (or only [onlySymbols] so stocks added mid-run aren't scored before their data is
+     * fetched) and stores one new signal each (an analysis run).
      *
      * With [refreshLatest] (after the user edits a holding, horizon or sector) it instead re-evaluates each stock's
      * latest verdict in place from the same stored data: stocks never analysed are skipped (no verdict is invented
@@ -102,8 +111,12 @@ class ScoringService(
         today: LocalDate,
         now: Long,
         refreshLatest: Boolean = false,
+        onlySymbols: Set<String>? = null,
     ): List<ScoredStock> {
-        val stocks = db.stocks().all()
+        val stocks =
+            db.stocks().all().let { all ->
+                if (onlySymbols != null) all.filter { it.symbol in onlySymbols } else all
+            }
         val holdings = db.holdings().all().associateBy { it.symbol }
         val prices = db.prices().all().associateBy { it.symbol }
         val mkt = marketSnapshot(today, now)
@@ -206,10 +219,13 @@ class ScoringService(
     }
 
     /**
-     * Alerts for holdings: macro stories read in this run whose effect on the holding's sector is large,
-     * and company stories with a strong signed impact.
+     * Alerts for holdings: recent macro stories read in this run whose effect on the holding's sector is large,
+     * and recent company stories with a strong signed impact.
      */
-    suspend fun alertsFor(taggedIds: Collection<String>): List<Alert> {
+    suspend fun alertsFor(
+        taggedIds: Collection<String>,
+        nowMillis: Long = System.currentTimeMillis(),
+    ): List<Alert> {
         if (taggedIds.isEmpty()) return emptyList()
         val held =
             db
@@ -219,7 +235,8 @@ class ScoringService(
                 .toSet()
         if (held.isEmpty()) return emptyList()
         val stocks = db.stocks().all().filter { it.symbol in held }
-        val stories = taggedIds.mapNotNull { db.stories().get(it) }
+        val stories = taggedIds.mapNotNull { db.stories().get(it) }.filter { isAlertFresh(it.firstSeen, nowMillis) }
+        if (stories.isEmpty()) return emptyList()
         val out = mutableListOf<Alert>()
         val shocks = macroShocks(stories.filter { it.symbol == MACRO_SYMBOL })
         for (st in stocks) {

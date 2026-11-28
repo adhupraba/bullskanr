@@ -1,12 +1,13 @@
 package dev.bullskanr.data.sources.news
 
-import android.util.Xml
+import dev.bullskanr.data.net.Http
+import dev.bullskanr.ml.engine.awaitResponse
+import dev.bullskanr.ml.engine.readBytesBounded
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import okhttp3.HttpUrl.Companion.toHttpUrl
 import okhttp3.OkHttpClient
 import okhttp3.Request
-import org.xmlpull.v1.XmlPullParser
 import java.util.concurrent.TimeUnit
 
 data class RssItem(
@@ -19,12 +20,7 @@ data class RssItem(
 
 /** Google News RSS search, India edition. Public feed, no key. */
 class GoogleNewsRss(
-    private val client: OkHttpClient =
-        OkHttpClient
-            .Builder()
-            .connectTimeout(15, TimeUnit.SECONDS)
-            .readTimeout(20, TimeUnit.SECONDS)
-            .build(),
+    private val client: OkHttpClient = defaultClient,
 ) {
     suspend fun search(
         query: String,
@@ -46,62 +42,44 @@ class GoogleNewsRss(
                     .url(url)
                     .header("User-Agent", "Mozilla/5.0 (Android) BullSkanr/0.1")
                     .build()
-            client.newCall(request).execute().use { resp ->
+            client.newCall(request).awaitResponse().use { resp ->
                 check(resp.isSuccessful) { "Google News HTTP ${resp.code}" }
-                parse(resp.body.string()).take(limit)
+                val bytes = readBytesBounded(resp.body, MAX_FEED_BYTES)
+                parse(bytes).take(limit)
             }
         }
 
-    internal fun parse(xml: String): List<RssItem> {
-        val parser = Xml.newPullParser()
-        parser.setFeature(XmlPullParser.FEATURE_PROCESS_NAMESPACES, false)
-        parser.setInput(xml.reader())
-        val items = mutableListOf<RssItem>()
-        var inItem = false
-        val fields = HashMap<String, String>()
-        var tag: String? = null
-        while (parser.next() != XmlPullParser.END_DOCUMENT) {
-            when (parser.eventType) {
-                XmlPullParser.START_TAG -> {
-                    tag = parser.name
-                    if (tag == "item") {
-                        inItem = true
-                        fields.clear()
-                    }
-                }
+    internal fun parse(xml: String): List<RssItem> = toRssItems(RssXml.parseItems(xml))
 
-                XmlPullParser.TEXT, XmlPullParser.CDSECT -> {
-                    if (inItem && tag != null) {
-                        fields[tag] = (fields[tag] ?: "") + parser.text
-                    }
-                }
+    internal fun parse(bytes: ByteArray): List<RssItem> = toRssItems(RssXml.parseItems(bytes))
 
-                XmlPullParser.END_TAG -> {
-                    if (parser.name == "item") {
-                        inItem = false
-                        val source = fields["source"].orEmpty().trim()
-                        // Google News titles end with " - Source"; strip it.
-                        val title = fields["title"].orEmpty().trim().removeSuffix(" - $source")
-                        items +=
-                            RssItem(
-                                title = title,
-                                link = fields["link"].orEmpty().trim(),
-                                source = source.ifEmpty { "Google News" },
-                                published = fields["pubDate"].orEmpty().trim(),
-                                description = stripHtml(fields["description"].orEmpty()),
-                            )
-                    }
-                    tag = null
-                }
-            }
+    private fun toRssItems(parsed: List<ParsedFeedItem>): List<RssItem> =
+        parsed.map { item ->
+            val fields = item.fields
+            val source = fields["source"].orEmpty().trim()
+            // Google News titles end with " - Source"; strip it.
+            val title = RssXml.cleanHtml(fields["title"].orEmpty()).removeSuffix(" - $source").trim()
+            RssItem(
+                title = title,
+                link = fields["link"]?.trim()?.ifEmpty { null } ?: item.linkHref.orEmpty(),
+                source = source.ifEmpty { "Google News" },
+                published = fields["pubDate"].orEmpty().trim(),
+                description = RssXml.cleanHtml(fields["description"].orEmpty()),
+            )
         }
-        return items
+
+    companion object {
+        private const val CONNECT_TIMEOUT_SECONDS = 15L
+        private const val READ_TIMEOUT_SECONDS = 20L
+        private const val CALL_TIMEOUT_SECONDS = 45L
+        private const val MAX_FEED_BYTES = 5L * 1024 * 1024
+
+        private val defaultClient: OkHttpClient =
+            Http.client
+                .newBuilder()
+                .connectTimeout(CONNECT_TIMEOUT_SECONDS, TimeUnit.SECONDS)
+                .readTimeout(READ_TIMEOUT_SECONDS, TimeUnit.SECONDS)
+                .callTimeout(CALL_TIMEOUT_SECONDS, TimeUnit.SECONDS)
+                .build()
     }
-
-    private fun stripHtml(s: String) =
-        s
-            .replace(Regex("<[^>]+>"), " ")
-            .replace("&nbsp;", " ")
-            .replace(Regex("\\s+"), " ")
-            .trim()
 }

@@ -6,6 +6,7 @@ import dev.bullskanr.domain.macro.Persistence
 import dev.bullskanr.ml.engine.GenRequest
 import dev.bullskanr.ml.engine.GenResult
 import dev.bullskanr.ml.engine.LlmEngine
+import kotlinx.coroutines.CancellationException
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.json.Json
 
@@ -195,6 +196,8 @@ class MacroTagger(
                             reusePrefix = reusePrefix,
                         ),
                     )
+                } catch (e: CancellationException) {
+                    throw e
                 } catch (t: Throwable) {
                     return MacroOutcome(MacroParse.Failed("engine error"), "", last, t.toString())
                 }

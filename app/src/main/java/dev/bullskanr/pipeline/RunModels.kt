@@ -1,6 +1,8 @@
 package dev.bullskanr.pipeline
 
 import kotlinx.coroutines.sync.Mutex
+import java.util.concurrent.atomic.AtomicInteger
+import java.util.concurrent.atomic.AtomicReference
 
 /** How much a run does. */
 enum class RunMode {
@@ -35,6 +37,8 @@ data class RunReport(
     val alerts: List<Alert>,
     val errors: List<String>,
     val skipped: Boolean = false,
+    val taggedHosted: Int = 0,
+    val taggedOnDevice: Int = 0,
 ) {
     companion object {
         /** Nothing to do (no stocks), or [skipped] because another run holds the lock. */
@@ -49,4 +53,21 @@ data class RunReport(
 /** Only one run at a time (one model instance, consistent DB state). */
 object PipelineLock {
     val mutex = Mutex()
+    private val fullWaitingCount = AtomicInteger(0)
+
+    /** True while at least one [RunMode.FULL] run is waiting to acquire [mutex], signalling background work to yield. */
+    val isFullWaiting: Boolean get() = fullWaitingCount.get() > 0
+
+    /** Mode of the run currently holding [mutex], or null when idle. */
+    val activeMode = AtomicReference<RunMode?>(null)
+
+    /** Marks a [RunMode.FULL] run as waiting on [mutex]; pair with [exitFullWait] in `finally`. */
+    fun enterFullWait() {
+        fullWaitingCount.incrementAndGet()
+    }
+
+    /** Clears one wait mark recorded by [enterFullWait]. */
+    fun exitFullWait() {
+        fullWaitingCount.decrementAndGet()
+    }
 }

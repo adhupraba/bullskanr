@@ -2,6 +2,7 @@ package dev.bullskanr.pipeline
 
 import android.content.Context
 import dev.bullskanr.BullSkanrApp
+import dev.bullskanr.data.SecretStore
 import dev.bullskanr.data.Settings
 import dev.bullskanr.data.db.AppDatabase
 import dev.bullskanr.data.db.RunEntity
@@ -12,6 +13,8 @@ import dev.bullskanr.domain.Dates
 import dev.bullskanr.domain.engine.ScoringConfig
 import dev.bullskanr.domain.news.WatchWords
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.NonCancellable
+import kotlinx.coroutines.withContext
 import java.time.LocalDate
 
 /**
@@ -24,10 +27,11 @@ class AnalysisPipeline(
     private val settings: Settings,
     config: ScoringConfig,
     private val nse: NseClient = NseClient(),
+    secrets: SecretStore = BullSkanrApp.graph(context).secrets,
 ) {
     private val log = RunLog()
     private val market = MarketData(db, settings, nse)
-    private val news = NewsFetcher(db, settings, nse, log)
+    private val news = NewsFetcher(db, secrets, nse, log)
     private val company = CompanyFilings(db, nse, log)
     private val tagging = TaggingService(context, db, settings, BullSkanrApp.graph(context).engines)
     private val scoring = ScoringService(db, market, config)
@@ -44,37 +48,42 @@ class AnalysisPipeline(
         this.onModel = onModel
         // FULL waits for a running job; background modes simply skip if something else is running.
         if (mode == RunMode.FULL) {
-            PipelineLock.mutex.lock()
+            PipelineLock.enterFullWait()
+            try {
+                PipelineLock.mutex.lock()
+            } finally {
+                PipelineLock.exitFullWait()
+            }
         } else if (!PipelineLock.mutex.tryLock()) {
             return RunReport.empty(mode, skipped = true)
         }
         try {
+            PipelineLock.activeMode.set(mode)
             val runId =
                 db.runs().insert(
                     RunEntity(startedAt = System.currentTimeMillis(), trigger = "$trigger · ${mode.name.lowercase()}", status = "RUNNING"),
                 )
-            db.runs().prune() // keep only the newest 15 run logs
-            try {
-                val report =
-                    when (mode) {
-                        RunMode.FULL -> full(progress)
-                        RunMode.CATCH_UP -> catchUp(progress)
-                        RunMode.WATCH -> watch(progress)
-                    }
-                db.runs().finish(runId, System.currentTimeMillis(), summary(report), log.text())
-                // Quiet hourly checks would push real runs out of the 15-entry log; keep them only if they did something.
-                val quiet = report.tagged == 0 && report.alerts.isEmpty() && report.errors.isEmpty()
-                if (mode == RunMode.WATCH && quiet) db.runs().delete(runId)
-                return report
-            } catch (e: CancellationException) {
-                db.runs().finish(runId, System.currentTimeMillis(), "CANCELLED", log.text())
-                throw e
-            } catch (e: Exception) {
-                log.note("✗ ${e.stackTraceToString().take(2000)}")
-                db.runs().finish(runId, System.currentTimeMillis(), "FAILED: ${e.message?.take(100)}", log.text())
-                throw e
+            return executeTrackedRun(
+                runId = runId,
+                prune = { db.runs().prune() },
+                finish = { id, finishedAt, status, logText -> db.runs().finish(id, finishedAt, status, logText) },
+                delete = { id -> db.runs().delete(id) },
+                recordNote = log::note,
+                logText = log::text,
+                summaryOf = ::summary,
+                shouldDelete = { report ->
+                    // Quiet hourly checks would push real runs out of the 15-entry log; keep them only if they did something.
+                    mode == RunMode.WATCH && report.tagged == 0 && report.alerts.isEmpty() && report.errors.isEmpty()
+                },
+            ) {
+                when (mode) {
+                    RunMode.FULL -> full(progress)
+                    RunMode.CATCH_UP -> catchUp(progress)
+                    RunMode.WATCH -> watch(progress)
+                }
             }
         } finally {
+            PipelineLock.activeMode.set(null)
             PipelineLock.mutex.unlock()
         }
     }
@@ -90,8 +99,9 @@ class AnalysisPipeline(
             log.note("No stocks in watchlist")
             return RunReport.empty(RunMode.FULL, log.warnings)
         }
+        val symbols = stocks.map { it.symbol }
         progress("Market data")
-        log.attempt("Market data") { market.refresh(stocks.map { it.symbol }, today, maxDays = 15).forEach(log::note) }
+        log.attempt("Market data") { market.refresh(symbols, today, maxDays = 15).forEach(log::note) }
 
         val fetched = news.fetch(stocks, now, today, progress, includeFilings = true)
         var newFilings = 0
@@ -105,12 +115,13 @@ class AnalysisPipeline(
         cleanup(now)
 
         val budget = settings.tagBudgetMinutes * 60_000L
-        val tag = tagging.run(stocks, now, System.currentTimeMillis() + budget, progress = progress, note = log::note, onModel = onModel)
+        val tag = readNews(stocks, now, System.currentTimeMillis() + budget, progress = progress)
         if (tag.skippedNoModel) log.warning("On-device model not installed, so news isn't read yet")
 
         progress("Scoring")
-        val scored = scoring.scoreAll(today, System.currentTimeMillis())
-        return report(RunMode.FULL, stocks, fetched, tag, newFilings, scored, scoring.alertsFor(tag.taggedIds))
+        val scored = scoring.scoreAll(today, System.currentTimeMillis(), onlySymbols = symbols.toSet())
+        val alerts = scoring.alertsFor(tag.taggedIds, System.currentTimeMillis())
+        return report(RunMode.FULL, stocks, fetched, tag, newFilings, scored, alerts)
     }
 
     /** While charging and idle: read the whole backlog and extend price history. */
@@ -119,12 +130,19 @@ class AnalysisPipeline(
         val today = LocalDate.now(Dates.IST)
         val stocks = db.stocks().all()
         if (stocks.isEmpty()) return RunReport.empty(RunMode.CATCH_UP)
+        val symbols = stocks.map { it.symbol }
         progress("Extending price history")
-        log.attempt("Market history") { market.refresh(stocks.map { it.symbol }, today, maxDays = 60).forEach(log::note) }
+        log.attempt("Market history") { market.refresh(symbols, today, maxDays = 60).forEach(log::note) }
         val deadline = System.currentTimeMillis() + CATCH_UP_BUDGET_MS
-        val tag = tagging.run(stocks, now, deadline, progress = progress, note = log::note, onModel = onModel)
-        val scored = if (tag.tagged + tag.fallback > 0) scoring.scoreAll(today, System.currentTimeMillis()) else emptyList()
-        return report(RunMode.CATCH_UP, stocks, Fetched.None, tag, 0, scored, scoring.alertsFor(tag.taggedIds))
+        val tag = readNews(stocks, now, deadline, shouldYield = { PipelineLock.isFullWaiting }, progress = progress)
+        val scored =
+            if (tag.tagged + tag.fallback > 0) {
+                scoring.scoreAll(today, System.currentTimeMillis(), onlySymbols = symbols.toSet())
+            } else {
+                emptyList()
+            }
+        val alerts = scoring.alertsFor(tag.taggedIds, System.currentTimeMillis())
+        return report(RunMode.CATCH_UP, stocks, Fetched.None, tag, 0, scored, alerts)
     }
 
     /** Hourly: headlines only; reads breaking stories at once so alerts are timely. */
@@ -149,9 +167,42 @@ class AnalysisPipeline(
             )
         }
         val deadline = System.currentTimeMillis() + WATCH_BUDGET_MS
-        val tag = tagging.run(stocks, now, deadline, onlyIds = breaking, progress = progress, note = log::note, onModel = onModel)
-        val scored = if (tag.tagged > 0) scoring.scoreAll(today, System.currentTimeMillis()) else emptyList()
-        return report(RunMode.WATCH, stocks, fetched, tag, 0, scored, scoring.alertsFor(tag.taggedIds))
+        val tag = readNews(stocks, now, deadline, onlyIds = breaking, progress = progress)
+        val scored =
+            if (tag.tagged > 0) {
+                scoring.scoreAll(today, System.currentTimeMillis(), onlySymbols = stocks.map { it.symbol }.toSet())
+            } else {
+                emptyList()
+            }
+        val alerts = scoring.alertsFor(tag.taggedIds, System.currentTimeMillis())
+        return report(RunMode.WATCH, stocks, fetched, tag, 0, scored, alerts)
+    }
+
+    private suspend fun readNews(
+        stocks: List<StockEntity>,
+        now: Long,
+        deadline: Long,
+        onlyIds: Set<String>? = null,
+        shouldYield: () -> Boolean = { false },
+        progress: suspend (String) -> Unit,
+    ): TaggingService.Result {
+        val result =
+            log.attempt("News reading") {
+                tagging.run(
+                    stocks,
+                    now,
+                    deadline,
+                    onlyIds = onlyIds,
+                    shouldYield = shouldYield,
+                    progress = progress,
+                    note = log::note,
+                    onModel = onModel,
+                )
+            }
+        if (result == null) onModel(null)
+        val tag = result ?: TaggingService.Result(0, 0, 0, emptyList())
+        if (tag.loadError != null) log.warning("News not read: ${tag.loadError}")
+        return tag
     }
 
     private fun report(
@@ -184,6 +235,8 @@ class AnalysisPipeline(
             signals = signals,
             alerts = alerts,
             errors = log.warnings,
+            taggedHosted = tag.taggedHosted,
+            taggedOnDevice = tag.taggedOnDevice,
         )
     }
 
@@ -205,6 +258,46 @@ class AnalysisPipeline(
         private const val RETENTION_MS = 120 * 86_400_000L
         private const val CATCH_UP_BUDGET_MS = 90 * 60_000L
         private const val WATCH_BUDGET_MS = 5 * 60_000L
+        private const val MAX_STACKTRACE_CHARS = 2000
+        private const val MAX_ERROR_CHARS = 100
+
+        /**
+         * Prunes old run logs and executes [execute], always persisting the final status (`OK`, `CANCELLED`,
+         * or `FAILED`) and log under [NonCancellable] so coroutine cancellation cannot leave a row stuck as `RUNNING`.
+         */
+        internal suspend fun <T> executeTrackedRun(
+            runId: Long,
+            prune: suspend () -> Unit,
+            finish: suspend (id: Long, finishedAt: Long, status: String, logText: String) -> Unit,
+            delete: suspend (id: Long) -> Unit,
+            recordNote: (String) -> Unit,
+            logText: () -> String,
+            summaryOf: (T) -> String,
+            shouldDelete: (T) -> Boolean,
+            nowMs: () -> Long = System::currentTimeMillis,
+            execute: suspend () -> T,
+        ): T {
+            try {
+                prune() // keep only the newest 15 run logs
+                val report = execute()
+                withContext(NonCancellable) {
+                    finish(runId, nowMs(), summaryOf(report), logText())
+                    if (shouldDelete(report)) delete(runId)
+                }
+                return report
+            } catch (e: CancellationException) {
+                withContext(NonCancellable) {
+                    finish(runId, nowMs(), "CANCELLED", logText())
+                }
+                throw e
+            } catch (e: Exception) {
+                recordNote("✗ ${e.stackTraceToString().take(MAX_STACKTRACE_CHARS)}")
+                withContext(NonCancellable) {
+                    finish(runId, nowMs(), "FAILED: ${e.message?.take(MAX_ERROR_CHARS)}", logText())
+                }
+                throw e
+            }
+        }
 
         /** "BUY" → "Buy"; unknown names pass through. */
         fun actionLabel(name: String?) = name?.let { runCatching { Action.valueOf(it).label }.getOrDefault(it) } ?: "-"

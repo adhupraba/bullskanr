@@ -1,6 +1,7 @@
 package dev.bullskanr.eval
 
 import dev.bullskanr.domain.AnnouncementRules
+import dev.bullskanr.domain.runCatchingCancellable
 import dev.bullskanr.ml.engine.LlmEngine
 import dev.bullskanr.ml.tagger.BatchTagger
 import dev.bullskanr.ml.tagger.EventType
@@ -247,7 +248,7 @@ class GoldEvaluator(
                         gate.withPermit {
                             val t0 = System.nanoTime()
                             val r =
-                                runCatching {
+                                runCatchingCancellable {
                                     tagger.company(
                                         batch.map { TagInput(it.company, it.symbol, it.source, it.title) },
                                     )
@@ -266,7 +267,12 @@ class GoldEvaluator(
                         async {
                             gate.withPermit {
                                 val t0 = System.nanoTime()
-                                val r = runCatching { tagger.macro(batch.map { MacroInput(it.title, "", it.source) }) }.getOrNull()
+                                val r =
+                                    runCatchingCancellable {
+                                        tagger.macro(
+                                            batch.map { MacroInput(it.title, "", it.source) },
+                                        )
+                                    }.getOrNull()
                                 val per = (System.nanoTime() - t0) / 1_000_000 / batch.size
                                 batch
                                     .mapIndexed { i, it ->

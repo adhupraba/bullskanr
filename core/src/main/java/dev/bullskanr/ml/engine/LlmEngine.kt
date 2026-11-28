@@ -34,6 +34,8 @@ data class GenRequest(
      * instead of prefilling the system prompt every call.
      */
     val reusePrefix: Boolean = true,
+    /** Optional epoch-millis deadline after which retries and calls abort rather than exceed the run budget. */
+    val deadlineMs: Long? = null,
 )
 
 data class GenResult(

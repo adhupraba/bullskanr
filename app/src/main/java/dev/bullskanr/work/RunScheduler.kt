@@ -16,11 +16,20 @@ import androidx.work.workDataOf
 import dev.bullskanr.BullSkanrApp
 import dev.bullskanr.domain.Dates
 import dev.bullskanr.pipeline.RunMode
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
+import kotlinx.coroutines.withContext
 import java.time.ZonedDateTime
 import java.util.concurrent.TimeUnit
 
 object RunScheduler {
     private const val REQ_ALARM = 1001
+    private const val CATCHUP_INTERVAL_HOURS = 6L
+    private const val WATCH_INTERVAL_HOURS = 1L
+
+    /** Serializes missed-run recovery and alarm re-arming across app start and system broadcasts. */
+    private val rescheduleMutex = Mutex()
 
     private fun alarmIntent(context: Context) =
         PendingIntent.getBroadcast(
@@ -50,6 +59,25 @@ object RunScheduler {
         settings.nextRunAt = at
     }
 
+    /**
+     * Checks whether today's scheduled run was missed while the phone was off or idle, enqueues one
+     * catch-up full run if needed, and re-arms the alarm for the next upcoming slot.
+     */
+    suspend fun rescheduleAfterSystemEvent(context: Context) {
+        val appContext = context.applicationContext
+        withContext(Dispatchers.IO) {
+            rescheduleMutex.withLock {
+                val graph = BullSkanrApp.graph(appContext)
+                val lastFullAt = graph.db.runs().latestFullStartedAt()
+                val settings = graph.settings
+                if (settings.schedule.missedToday(ZonedDateTime.now(Dates.IST), settings.nextRunAt, lastFullAt)) {
+                    runNow(appContext, "missed")
+                }
+                scheduleNext(appContext)
+            }
+        }
+    }
+
     fun runNow(
         context: Context,
         trigger: String,
@@ -72,47 +100,70 @@ object RunScheduler {
         val wm = WorkManager.getInstance(context)
         val settings = BullSkanrApp.graph(context).settings
         if (settings.catchUpEnabled) {
-            val req =
-                PeriodicWorkRequestBuilder<AnalysisWorker>(6, TimeUnit.HOURS)
-                    .setInputData(workDataOf("trigger" to "charging", "mode" to RunMode.CATCH_UP.name))
-                    .setConstraints(
-                        Constraints
-                            .Builder()
-                            .setRequiresCharging(true)
-                            .setRequiresDeviceIdle(true)
-                            .setRequiresBatteryNotLow(true)
-                            .setRequiredNetworkType(NetworkType.CONNECTED)
-                            .build(),
-                    ).build()
-            wm.enqueueUniquePeriodicWork(CATCHUP_WORK, ExistingPeriodicWorkPolicy.KEEP, req)
+            enqueuePeriodicCatchUp(wm, delayFirst = false)
         } else {
             wm.cancelUniqueWork(CATCHUP_WORK)
         }
         if (settings.watchEnabled) {
-            val req =
-                PeriodicWorkRequestBuilder<AnalysisWorker>(1, TimeUnit.HOURS)
-                    .setInputData(workDataOf("trigger" to "hourly", "mode" to RunMode.WATCH.name))
-                    .setConstraints(
-                        Constraints
-                            .Builder()
-                            .setRequiredNetworkType(NetworkType.CONNECTED)
-                            .setRequiresBatteryNotLow(true)
-                            .build(),
-                    ).build()
-            wm.enqueueUniquePeriodicWork(WATCH_WORK, ExistingPeriodicWorkPolicy.KEEP, req)
+            enqueuePeriodicWatch(wm, delayFirst = false)
         } else {
             wm.cancelUniqueWork(WATCH_WORK)
         }
     }
 
+    private fun enqueuePeriodicCatchUp(
+        wm: WorkManager,
+        delayFirst: Boolean,
+    ) {
+        val req =
+            PeriodicWorkRequestBuilder<AnalysisWorker>(CATCHUP_INTERVAL_HOURS, TimeUnit.HOURS)
+                .setInputData(workDataOf("trigger" to "charging", "mode" to RunMode.CATCH_UP.name))
+                .setConstraints(
+                    Constraints
+                        .Builder()
+                        .setRequiresCharging(true)
+                        .setRequiresDeviceIdle(true)
+                        .setRequiresBatteryNotLow(true)
+                        .setRequiredNetworkType(NetworkType.CONNECTED)
+                        .build(),
+                ).apply {
+                    if (delayFirst) setInitialDelay(CATCHUP_INTERVAL_HOURS, TimeUnit.HOURS)
+                }.build()
+        wm.enqueueUniquePeriodicWork(CATCHUP_WORK, ExistingPeriodicWorkPolicy.KEEP, req)
+    }
+
+    private fun enqueuePeriodicWatch(
+        wm: WorkManager,
+        delayFirst: Boolean,
+    ) {
+        val req =
+            PeriodicWorkRequestBuilder<AnalysisWorker>(WATCH_INTERVAL_HOURS, TimeUnit.HOURS)
+                .setInputData(workDataOf("trigger" to "hourly", "mode" to RunMode.WATCH.name))
+                .setConstraints(
+                    Constraints
+                        .Builder()
+                        .setRequiredNetworkType(NetworkType.CONNECTED)
+                        .setRequiresBatteryNotLow(true)
+                        .build(),
+                ).apply {
+                    if (delayFirst) setInitialDelay(WATCH_INTERVAL_HOURS, TimeUnit.HOURS)
+                }.build()
+        wm.enqueueUniquePeriodicWork(WATCH_WORK, ExistingPeriodicWorkPolicy.KEEP, req)
+    }
+
     fun cancel(context: Context) = WorkManager.getInstance(context).cancelUniqueWork(ANALYSIS_WORK)
 
-    /** Stops the current run of a periodic job and re-arms it, so it still runs next time. */
+    /** Stops the current run of a periodic job and re-arms only that job after its full interval. */
     fun stopBackground(
         context: Context,
         name: String,
     ) {
-        WorkManager.getInstance(context).cancelUniqueWork(name)
-        ensurePeriodic(context)
+        val wm = WorkManager.getInstance(context)
+        val settings = BullSkanrApp.graph(context).settings
+        wm.cancelUniqueWork(name)
+        when (name) {
+            CATCHUP_WORK -> if (settings.catchUpEnabled) enqueuePeriodicCatchUp(wm, delayFirst = true)
+            WATCH_WORK -> if (settings.watchEnabled) enqueuePeriodicWatch(wm, delayFirst = true)
+        }
     }
 }

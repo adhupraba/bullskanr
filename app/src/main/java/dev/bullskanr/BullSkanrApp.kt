@@ -5,6 +5,7 @@ import android.content.Context
 import android.util.Log
 import dev.bullskanr.work.Notifier
 import dev.bullskanr.work.RunScheduler
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
@@ -19,20 +20,41 @@ class BullSkanrApp : Application() {
 
     override fun onCreate() {
         super.onCreate()
+        val processStartedAt = System.currentTimeMillis()
         graph = AppGraph(this)
         Notifier.createChannels(this)
         appScope.launch {
-            // Two separate guards: a scheduling failure must not skip the run-log cleanup (or the reverse).
             runCatching {
-                RunScheduler.scheduleNext(this@BullSkanrApp)
-                RunScheduler.ensurePeriodic(this@BullSkanrApp)
-            }.onFailure { Log.w(TAG, "Could not schedule analysis runs", it) }
+                if (!graph.settings.repairedNoDataDates) {
+                    graph.settings.noDataDates = emptySet()
+                    graph.settings.repairedNoDataDates = true
+                }
+            }.onFailure {
+                if (it is CancellationException) throw it
+                Log.w(TAG, "Could not repair no-data dates", it)
+            }
+            // Two separate guards: a run-log cleanup failure must not skip scheduling (or the reverse).
+            // Cleanup runs first so AlarmReceiver on the main thread can update nextRunAt before missed-run check.
             runCatching {
-                // A new process means no run can still be in progress: anything left "RUNNING" was killed.
-                graph.db.runs().markInterrupted()
+                // Only rows started before this process launched can be from a killed previous process.
+                graph.db.runs().markInterrupted(processStartedAt)
                 // Clear any run logs beyond the newest 15.
                 graph.db.runs().prune()
-            }.onFailure { Log.w(TAG, "Could not tidy run logs", it) }
+                if (!graph.settings.repairedFailedFilings) {
+                    graph.db.financials().deleteFailedFilings()
+                    graph.settings.repairedFailedFilings = true
+                }
+            }.onFailure {
+                if (it is CancellationException) throw it
+                Log.w(TAG, "Could not tidy run logs", it)
+            }
+            runCatching {
+                RunScheduler.rescheduleAfterSystemEvent(this@BullSkanrApp)
+                RunScheduler.ensurePeriodic(this@BullSkanrApp)
+            }.onFailure {
+                if (it is CancellationException) throw it
+                Log.w(TAG, "Could not schedule analysis runs", it)
+            }
         }
     }
 

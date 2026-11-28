@@ -22,6 +22,7 @@ scripts/install.sh    # build and install the release APK on the USB-connected p
 
 Code layout, conventions and rules for contributors and coding agents: [AGENTS.md](AGENTS.md).
 Plans: [docs/IMPROVEMENT_PLAN.md](docs/IMPROVEMENT_PLAN.md), [docs/PORTFOLIO_PLAN.md](docs/PORTFOLIO_PLAN.md).
+Open bugs and security gaps from the full review, worked in batches: [docs/REVIEW_ISSUES.md](docs/REVIEW_ISSUES.md).
 
 ## On-device model
 

@@ -1,9 +1,10 @@
 package dev.bullskanr.pipeline
 
-import dev.bullskanr.data.Settings
+import dev.bullskanr.data.SecretStore
 import dev.bullskanr.data.db.AppDatabase
 import dev.bullskanr.data.db.ItemKind
 import dev.bullskanr.data.db.MACRO_SYMBOL
+import dev.bullskanr.data.db.StockDao
 import dev.bullskanr.data.db.StockEntity
 import dev.bullskanr.data.sources.news.GoogleNews
 import dev.bullskanr.data.sources.news.KeyedNewsApis
@@ -17,11 +18,13 @@ import dev.bullskanr.domain.CompanyMatcher
 import dev.bullskanr.domain.Dates
 import dev.bullskanr.domain.Sectors
 import dev.bullskanr.domain.news.StoryClusterer
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.sync.Semaphore
 import kotlinx.coroutines.sync.withPermit
+import kotlinx.coroutines.withContext
 import kotlinx.serialization.json.JsonObject
 import java.time.LocalDate
 
@@ -42,7 +45,7 @@ data class Fetched(
  */
 class NewsFetcher(
     private val db: AppDatabase,
-    private val settings: Settings,
+    private val secrets: SecretStore,
     private val nse: NseClient,
     private val log: RunLog,
 ) {
@@ -60,6 +63,21 @@ class NewsFetcher(
             var filingStories = 0
             val created = mutableListOf<String>()
 
+            val (marketauxKey, newsDataKey) =
+                withContext(Dispatchers.IO) {
+                    val mkLostBefore = secrets.wasLost(SecretStore.KEY_MARKETAUX)
+                    val ndLostBefore = secrets.wasLost(SecretStore.KEY_NEWSDATA)
+                    val mk = secrets.get(SecretStore.KEY_MARKETAUX)?.trim().orEmpty()
+                    val nd = secrets.get(SecretStore.KEY_NEWSDATA)?.trim().orEmpty()
+                    if (!mkLostBefore && secrets.wasLost(SecretStore.KEY_MARKETAUX)) {
+                        log.warning("Marketaux API key couldn't be unlocked on this phone and was cleared")
+                    }
+                    if (!ndLostBefore && secrets.wasLost(SecretStore.KEY_NEWSDATA)) {
+                        log.warning("NewsData.io API key couldn't be unlocked on this phone and was cleared")
+                    }
+                    mk to nd
+                }
+
             progress("News feeds")
             val outlet: List<RawNews> =
                 log
@@ -71,7 +89,10 @@ class NewsFetcher(
 
             // Start every web search now; they finish while NSE filings are fetched below.
             val gate = Semaphore(PARALLEL_SEARCHES)
-            val companyNews = stocks.associate { s -> s.symbol to async { gate.withPermit { searchCompany(s) } } }
+            val companyNews =
+                stocks.associate { s ->
+                    s.symbol to async { gate.withPermit { searchCompany(s, marketauxKey, newsDataKey) } }
+                }
             val macroSearches =
                 MacroNews.queries.map { q ->
                     async { gate.withPermit { log.attempt("Macro news '$q'") { MacroNews.search(q) }.orEmpty() } }
@@ -94,7 +115,7 @@ class NewsFetcher(
                 if (includeFilings) {
                     log.attempt("$sym filings") {
                         val rows = nse.announcements(sym, today.minusDays(30), today)
-                        updateSector(stock, rows)
+                        updateSector(stock, rows, db.stocks(), log::note)
                         val r = store.ingest(sym, ItemKind.ANNOUNCEMENT, rows.mapNotNull(::announcementEntry), exclude, { true }, now)
                         newItems += r.newItems
                         filingStories += r.newStoryIds.size
@@ -125,29 +146,26 @@ class NewsFetcher(
         }
 
     /** Google News plus the optional keyed APIs for one company, in that order. */
-    private suspend fun searchCompany(stock: StockEntity): List<RawNews> {
+    private suspend fun searchCompany(
+        stock: StockEntity,
+        marketauxKey: String,
+        newsDataKey: String,
+    ): List<RawNews> {
         val sym = stock.symbol
         val query = CompanyMatcher.shortName(stock.name)
         val news = mutableListOf<RawNews>()
         log.attempt("$sym Google News") { news += GoogleNews.search(query) }
-        if (settings.marketauxKey.isNotBlank()) {
+        if (marketauxKey.isNotBlank()) {
             log.attempt("$sym Marketaux") {
-                news +=
-                    KeyedNewsApis.marketaux(settings.marketauxKey, query)
+                news += KeyedNewsApis.marketaux(marketauxKey, query)
             }
         }
-        if (settings.newsDataKey.isNotBlank()) log.attempt("$sym NewsData") { news += KeyedNewsApis.newsData(settings.newsDataKey, query) }
+        if (newsDataKey.isNotBlank()) {
+            log.attempt("$sym NewsData") {
+                news += KeyedNewsApis.newsData(newsDataKey, query)
+            }
+        }
         return news
-    }
-
-    private fun toEntry(
-        n: RawNews,
-        now: Long,
-        maxAgeDays: Int = 30,
-    ): RawEntry? {
-        val published = n.publishedAt ?: now
-        if (now - published > maxAgeDays * DAY_MS || n.title.isBlank()) return null
-        return RawEntry(n.title, n.body, n.url, n.source, published)
     }
 
     private fun announcementEntry(r: JsonObject): RawEntry? {
@@ -167,29 +185,46 @@ class NewsFetcher(
         )
     }
 
-    /** Learns the stock's NSE industry from its filings (once) and maps it to a macro-exposure bucket. */
-    private suspend fun updateSector(
-        stock: StockEntity,
-        rows: List<JsonObject>,
-    ) {
-        if (stock.industry.isNotBlank()) {
-            // Stocks bucketed before the mapping learned their industry: re-map, but never override a chosen sector.
-            val bucket = Sectors.bucket(stock.industry)
-            if (stock.sector == "OTHER" && bucket != "OTHER") {
-                db.stocks().upsert(stock.copy(sector = bucket))
-                log.note("  ${stock.symbol}: sector ${stock.industry} → $bucket")
-            }
-            return
-        }
-        val industry = rows.firstNotNullOfOrNull { it.s("smIndustry") } ?: return
-        db.stocks().upsert(stock.copy(industry = industry, sector = Sectors.bucket(industry)))
-        log.note("  ${stock.symbol}: sector $industry → ${Sectors.bucket(industry)}")
-    }
-
-    private companion object {
-        const val DAY_MS = 86_400_000L
+    companion object {
+        private const val DAY_MS = 86_400_000L
 
         /** Concurrent web searches; enough to overlap network waits without hammering Google News. */
-        const val PARALLEL_SEARCHES = 4
+        private const val PARALLEL_SEARCHES = 4
+
+        /** Drops items with blank titles, unparseable dates, or dates older than [maxAgeDays]. */
+        internal fun toEntry(
+            n: RawNews,
+            now: Long,
+            maxAgeDays: Int = 30,
+        ): RawEntry? {
+            val published = n.publishedAt ?: return null
+            if (now - published > maxAgeDays * DAY_MS || n.title.isBlank()) return null
+            return RawEntry(n.title, n.body, n.url, n.source, published)
+        }
+
+        /**
+         * Learns [stock]'s NSE industry from [rows] (when unknown) and maps it to a macro-exposure bucket
+         * via targeted updates on [stocks], never overwriting user edits or resurrecting deleted rows.
+         */
+        internal suspend fun updateSector(
+            stock: StockEntity,
+            rows: List<JsonObject>,
+            stocks: StockDao,
+            onUpdate: (String) -> Unit = {},
+        ) {
+            if (stock.industry.isNotBlank()) {
+                // Stocks bucketed before the mapping learned their industry: re-map, but never override a chosen sector.
+                val bucket = Sectors.bucket(stock.industry)
+                if (!stock.sectorUserChosen && stock.sector == "OTHER" && bucket != "OTHER") {
+                    stocks.updateAutoSectorIfOther(stock.symbol, bucket)
+                    onUpdate("  ${stock.symbol}: sector ${stock.industry} → $bucket")
+                }
+                return
+            }
+            val industry = rows.firstNotNullOfOrNull { it.s("smIndustry") } ?: return
+            val bucket = Sectors.bucket(industry)
+            stocks.updateIndustryAndSectorIfUnknown(stock.symbol, industry, bucket)
+            onUpdate("  ${stock.symbol}: sector $industry → $bucket")
+        }
     }
 }

@@ -15,6 +15,8 @@ data class RunStatus(
     val mode: RunMode = RunMode.FULL,
     /** Model reading news right now; null outside the reading step. */
     val model: ActiveModel? = null,
+    /** True while a full run is running or queued behind a running background job. */
+    val hasQueuedFull: Boolean = false,
 ) {
     companion object {
         val Idle = RunStatus(running = false, message = null)
@@ -35,30 +37,54 @@ data class JobStatus(
     }
 }
 
-/** Any run in progress: Analyse now / scheduled first, then the charging catch-up, then the hourly check. */
+/**
+ * Any run in progress: whichever job is actually running (full, then catch-up, then watch),
+ * falling back to an enqueued full run only when nothing is running yet.
+ */
 fun WorkManager.observeRunStatus(): Flow<RunStatus> =
     combine(
         getWorkInfosForUniqueWorkFlow(ANALYSIS_WORK),
         getWorkInfosForUniqueWorkFlow(CATCHUP_WORK),
         getWorkInfosForUniqueWorkFlow(WATCH_WORK),
     ) { full, catchUp, watch ->
-        fun running(infos: List<WorkInfo>) = infos.firstOrNull { it.state == WorkInfo.State.RUNNING }
-
-        fun status(
-            info: WorkInfo,
-            title: String,
-            mode: RunMode,
-        ) = RunStatus(true, info.progress.getString(KEY_PROGRESS), title, mode, info.progress.activeModel())
-        val f = full.firstOrNull { it.state == WorkInfo.State.RUNNING || it.state == WorkInfo.State.ENQUEUED }
-        val c = running(catchUp)
-        val h = running(watch)
-        when {
-            f != null -> status(f, "Analysing your stocks", RunMode.FULL)
-            c != null -> status(c, "Reading the news backlog (charging)", RunMode.CATCH_UP)
-            h != null -> status(h, "Checking breaking news", RunMode.WATCH)
-            else -> RunStatus.Idle
-        }
+        selectRunStatus(full, catchUp, watch)
     }
+
+internal fun selectRunStatus(
+    full: List<WorkInfo>,
+    catchUp: List<WorkInfo>,
+    watch: List<WorkInfo>,
+): RunStatus {
+    fun running(infos: List<WorkInfo>) = infos.firstOrNull { it.state == WorkInfo.State.RUNNING }
+
+    val hasQueuedFull = full.any { it.state == WorkInfo.State.ENQUEUED || it.state == WorkInfo.State.RUNNING }
+
+    fun status(
+        info: WorkInfo,
+        title: String,
+        mode: RunMode,
+    ) = RunStatus(
+        running = true,
+        message = info.progress.getString(KEY_PROGRESS),
+        title = title,
+        mode = mode,
+        model = info.progress.activeModel(),
+        hasQueuedFull = hasQueuedFull,
+    )
+
+    val fRunning = running(full)
+    val cRunning = running(catchUp)
+    val hRunning = running(watch)
+    val fEnqueued = full.firstOrNull { it.state == WorkInfo.State.ENQUEUED }
+
+    return when {
+        fRunning != null -> status(fRunning, "Analysing your stocks", RunMode.FULL)
+        cRunning != null -> status(cRunning, "Reading the news backlog (charging)", RunMode.CATCH_UP)
+        hRunning != null -> status(hRunning, "Checking breaking news", RunMode.WATCH)
+        fEnqueued != null -> status(fEnqueued, "Analysing your stocks", RunMode.FULL)
+        else -> RunStatus.Idle
+    }
+}
 
 /** Status of one periodic job; [enabled] is re-read whenever [changes] emits (settings version). */
 fun WorkManager.observeJob(

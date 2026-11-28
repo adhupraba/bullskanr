@@ -3,6 +3,7 @@ package dev.bullskanr.ml.tagger
 import dev.bullskanr.ml.engine.GenRequest
 import dev.bullskanr.ml.engine.GenResult
 import dev.bullskanr.ml.engine.LlmEngine
+import kotlinx.coroutines.CancellationException
 
 data class TagOutcome(
     val input: TagInput,
@@ -35,6 +36,8 @@ class ItemTagger(
                             reusePrefix = reusePrefix,
                         ),
                     )
+                } catch (e: CancellationException) {
+                    throw e
                 } catch (t: Throwable) {
                     return TagOutcome(input, TagParse.Failed("engine error"), "", attempt, last, t.toString())
                 }

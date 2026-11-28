@@ -14,15 +14,26 @@ import com.google.ai.edge.litertlm.Message
 import com.google.ai.edge.litertlm.ResponseFormat
 import com.google.ai.edge.litertlm.SamplerConfig
 import com.google.ai.edge.litertlm.ThinkingConfig
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.NonCancellable
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
+import kotlinx.coroutines.isActive
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import java.io.File
+import java.util.concurrent.atomic.AtomicReference
+import kotlin.coroutines.CoroutineContext
 
 /**
  * LiteRT-LM backed engine (same runtime as Google AI Edge Gallery).
- * Not thread-safe internally, so all calls are serialized with a mutex on a single IO lane.
+ * Native LiteRT state and [ExperimentalFlags] are global and not thread-safe, so all load, generate, and close
+ * calls across every instance are serialized through the process-wide [engineLane] and [engineMutex].
  */
 @OptIn(ExperimentalApi::class) // getBenchmarkInfo() is experimental; used only for metrics
 class LiteRtLmEngine private constructor(
@@ -30,8 +41,8 @@ class LiteRtLmEngine private constructor(
     override val description: String,
     override val initSeconds: Double,
 ) : LlmEngine {
-    private val lock = Mutex()
-    private val lane = Dispatchers.IO.limitedParallelism(1)
+    @Volatile
+    private var closed = false
 
     /** Cached pre-filled base conversations keyed by (system prompt, schema, temperature, maxTokens). */
     private val bases = HashMap<BaseKey, Conversation>()
@@ -44,8 +55,9 @@ class LiteRtLmEngine private constructor(
     )
 
     override suspend fun generate(request: GenRequest): GenResult =
-        withContext(lane) {
-            lock.withLock {
+        withContext(engineLane) {
+            engineMutex.withLock {
+                check(!closed) { "LiteRT engine is closed" }
                 val start = System.nanoTime()
                 // Global flag read at conversation creation; safe because all calls are serialized.
                 ExperimentalFlags.enableConversationConstrainedDecoding = request.jsonSchema != null
@@ -61,7 +73,7 @@ class LiteRtLmEngine private constructor(
                             request.userPrompt,
                             responseFormat = request.jsonSchema?.let { ResponseFormat.json(it) },
                         )
-                    val wallMs = (System.nanoTime() - start) / 1_000_000
+                    val wallMs = (System.nanoTime() - start) / NANOS_PER_MILLI
                     val bench = runCatching { conv.getBenchmarkInfo() }.getOrNull()
                     GenResult(
                         text = reply.plainText(),
@@ -94,60 +106,129 @@ class LiteRtLmEngine private constructor(
         enableResponseFormat = request.jsonSchema != null,
     )
 
-    override fun close() {
+    private fun closeNative() {
+        if (closed) return
+        closed = true
         bases.values.forEach { runCatching { it.close() } }
         bases.clear()
-        engine.close()
+        runCatching { engine.close() }
+    }
+
+    /** Closes native LiteRT resources under [engineMutex] and [NonCancellable], serialized with any active work. */
+    suspend fun closeSuspending() {
+        withContext(NonCancellable + engineLane) {
+            engineMutex.withLock {
+                closeNative()
+            }
+        }
+    }
+
+    override fun close() {
+        // Dispatch off the caller thread (e.g. ViewModel.onCleared on Main) onto the shared engine lane.
+        closeScope.launch {
+            engineMutex.withLock {
+                closeNative()
+            }
+        }
     }
 
     companion object {
+        private const val DEFAULT_MAX_TOKENS = 2048
+        private const val NANOS_PER_MILLI = 1_000_000L
+        private const val NANOS_PER_SEC = 1e9
+
+        private val engineMutex = Mutex()
+        private val engineLane = Dispatchers.IO.limitedParallelism(1)
+        private val closeScope = CoroutineScope(SupervisorJob() + engineLane)
+
         /**
-         * Loads the model. Blocking and slow (seconds); call off the main thread.
-         * Falls back to CPU if GPU initialization fails.
+         * Loads the model on the shared [engineLane] under [engineMutex]. Blocking and slow (seconds); call off the main
+         * thread. Falls back to CPU if GPU initialization fails. Any newly initialized engine is closed immediately if
+         * the caller is cancelled during or right as loading finishes.
          */
         suspend fun load(
             modelFile: File,
             backend: BackendChoice,
             cacheDir: File,
-            maxNumTokens: Int = 2048,
-        ): LiteRtLmEngine =
-            withContext(Dispatchers.IO) {
-                require(modelFile.exists()) { "Model not found: ${modelFile.path}" }
-
-                fun tryLoad(choice: BackendChoice): LiteRtLmEngine {
-                    val config =
-                        EngineConfig(
-                            modelPath = modelFile.absolutePath,
-                            backend =
-                                when (choice) {
-                                    BackendChoice.GPU -> Backend.GPU()
-                                    BackendChoice.CPU -> Backend.CPU()
-                                },
-                            maxNumTokens = maxNumTokens,
-                            cacheDir = cacheDir.absolutePath,
-                        )
-                    val start = System.nanoTime()
-                    ExperimentalFlags.enableBenchmark = true // enables per-call prefill/decode stats
-                    val engine = Engine(config)
-                    try {
-                        engine.initialize()
-                    } catch (t: Throwable) {
-                        runCatching { engine.close() }
-                        throw t
-                    }
-                    val secs = (System.nanoTime() - start) / 1e9
-                    return LiteRtLmEngine(engine, "${modelFile.name} · ${choice.name}", secs)
-                }
-                if (backend == BackendChoice.GPU) {
-                    runCatching { tryLoad(BackendChoice.GPU) }.getOrElse { gpuError ->
-                        tryLoad(BackendChoice.CPU).also {
-                            Log.w("LiteRtLmEngine", "GPU init failed, using CPU", gpuError)
+            maxNumTokens: Int = DEFAULT_MAX_TOKENS,
+        ): LiteRtLmEngine {
+            currentCoroutineContext().ensureActive()
+            val callerContext = currentCoroutineContext()
+            val created = AtomicReference<LiteRtLmEngine?>(null)
+            try {
+                val engine =
+                    withContext(NonCancellable + engineLane) {
+                        engineMutex.withLock {
+                            if (!callerContext.isActive) {
+                                throw CancellationException("Cancelled before loading LiteRT model")
+                            }
+                            require(modelFile.exists()) { "Model not found: ${modelFile.path}" }
+                            val loaded = loadWithFallback(modelFile, backend, cacheDir, maxNumTokens, callerContext)
+                            created.set(loaded)
+                            if (!callerContext.isActive) {
+                                loaded.closeNative()
+                                created.set(null)
+                                throw CancellationException("Cancelled while loading LiteRT model")
+                            }
+                            loaded
                         }
                     }
-                } else {
-                    tryLoad(BackendChoice.CPU)
-                }
+                currentCoroutineContext().ensureActive()
+                return engine
+            } catch (t: Throwable) {
+                runCatching { created.getAndSet(null)?.closeSuspending() }
+                throw t
             }
+        }
+
+        private fun loadWithFallback(
+            modelFile: File,
+            backend: BackendChoice,
+            cacheDir: File,
+            maxNumTokens: Int,
+            callerContext: CoroutineContext,
+        ): LiteRtLmEngine {
+            fun tryLoad(choice: BackendChoice): LiteRtLmEngine {
+                if (!callerContext.isActive) {
+                    throw CancellationException("Cancelled before initializing $choice backend")
+                }
+                val config =
+                    EngineConfig(
+                        modelPath = modelFile.absolutePath,
+                        backend =
+                            when (choice) {
+                                BackendChoice.GPU -> Backend.GPU()
+                                BackendChoice.CPU -> Backend.CPU()
+                            },
+                        maxNumTokens = maxNumTokens,
+                        cacheDir = cacheDir.absolutePath,
+                    )
+                val start = System.nanoTime()
+                ExperimentalFlags.enableBenchmark = true // enables per-call prefill/decode stats
+                val engine = Engine(config)
+                try {
+                    engine.initialize()
+                } catch (t: Throwable) {
+                    runCatching { engine.close() }
+                    throw t
+                }
+                val secs = (System.nanoTime() - start) / NANOS_PER_SEC
+                return LiteRtLmEngine(engine, "${modelFile.name} · ${choice.name}", secs)
+            }
+            return if (backend == BackendChoice.GPU) {
+                runCatching { tryLoad(BackendChoice.GPU) }.getOrElse { gpuError ->
+                    if (gpuError is CancellationException) throw gpuError
+                    if (!callerContext.isActive) {
+                        throw CancellationException("Cancelled after GPU initialization failed")
+                    }
+                    tryLoad(BackendChoice.CPU).also {
+                        Log.w("LiteRtLmEngine", "GPU init failed, using CPU", gpuError)
+                    }
+                }
+            } else {
+                tryLoad(BackendChoice.CPU)
+            }
+        }
     }
 }
 

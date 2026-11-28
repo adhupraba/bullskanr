@@ -6,9 +6,10 @@ import dev.bullskanr.data.db.AppDatabase
 import dev.bullskanr.data.db.MACRO_SYMBOL
 import dev.bullskanr.data.db.StockEntity
 import dev.bullskanr.data.db.StoryEntity
+import dev.bullskanr.ml.engine.BackendChoice
 import dev.bullskanr.ml.engine.HostedException
 import dev.bullskanr.ml.engine.LiteRtLmEngine
-import dev.bullskanr.ml.engine.OpenAiCompatEngine
+import dev.bullskanr.ml.engine.LlmEngine
 import dev.bullskanr.ml.engine.Providers
 import dev.bullskanr.ml.tagger.BatchTagger
 import dev.bullskanr.ml.tagger.ItemTagger
@@ -18,47 +19,154 @@ import dev.bullskanr.ml.tagger.MacroTagger
 import dev.bullskanr.ml.tagger.TagInput
 import dev.bullskanr.ml.tagger.TagParse
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.Semaphore
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.sync.withPermit
+import kotlinx.coroutines.withContext
+import java.io.File
 import java.util.concurrent.ConcurrentHashMap
+import java.util.concurrent.atomic.AtomicBoolean
+import java.util.concurrent.atomic.AtomicReference
+
+/** Loaded on-device engine paired with a suspending closer that serializes native teardown. */
+internal class LoadedOnDeviceEngine(
+    val engine: LlmEngine,
+    val closeSuspending: suspend () -> Unit,
+)
+
+/** Persistence boundary for [TaggingService], enabling pure-JVM unit testing without Room. */
+internal interface TaggingStore {
+    suspend fun untagged(
+        symbols: List<String>,
+        stockSince: Long,
+        macroSince: Long,
+    ): List<StoryEntity>
+
+    suspend fun upsert(story: StoryEntity)
+}
+
+/** Settings and engine-loading boundary for [TaggingService], enabling unit tests without Android Context. */
+internal interface TaggingEnvironment {
+    val useHosted: Boolean
+    val providerId: String
+    val fallbackToLocal: Boolean
+    val backend: BackendChoice
+
+    fun resolveModel(): File?
+
+    fun addUsage(
+        inTokens: Int,
+        outTokens: Int,
+    )
+
+    fun hostedEngine(): LlmEngine?
+
+    fun missingHostedSetting(): String?
+
+    suspend fun loadOnDevice(
+        model: File,
+        backend: BackendChoice,
+    ): LoadedOnDeviceEngine
+}
+
+private class RoomTaggingStore(
+    private val db: AppDatabase,
+) : TaggingStore {
+    override suspend fun untagged(
+        symbols: List<String>,
+        stockSince: Long,
+        macroSince: Long,
+    ): List<StoryEntity> = db.stories().untagged(symbols, stockSince, macroSince)
+
+    override suspend fun upsert(story: StoryEntity) = db.stories().upsert(story)
+}
+
+private class AndroidTaggingEnvironment(
+    private val context: Context,
+    private val settings: Settings,
+    private val engines: EngineProvider,
+) : TaggingEnvironment {
+    override val useHosted: Boolean get() = settings.useHosted
+    override val providerId: String get() = settings.providerId
+    override val fallbackToLocal: Boolean get() = settings.fallbackToLocal
+    override val backend: BackendChoice get() = settings.backend
+
+    override fun resolveModel(): File? = settings.resolveModel()
+
+    override fun addUsage(
+        inTokens: Int,
+        outTokens: Int,
+    ) = settings.addUsage(inTokens, outTokens)
+
+    override fun hostedEngine(): LlmEngine? = engines.hostedEngine()
+
+    override fun missingHostedSetting(): String? = engines.missingHostedSetting()
+
+    override suspend fun loadOnDevice(
+        model: File,
+        backend: BackendChoice,
+    ): LoadedOnDeviceEngine {
+        val engine = LiteRtLmEngine.load(model, backend, context.cacheDir)
+        return LoadedOnDeviceEngine(engine) { engine.closeSuspending() }
+    }
+}
 
 /**
  * Reads untagged stories, most important first, until the deadline: with the user's hosted model if chosen,
  * and on the phone for whatever it can't read (usage ran out, key rejected, failed batches).
  * Nothing is dropped: whatever is left is read by the next run or the catch-up job.
  */
-class TaggingService(
-    private val context: Context,
-    private val db: AppDatabase,
-    private val settings: Settings,
-    private val engines: EngineProvider,
+class TaggingService internal constructor(
+    private val store: TaggingStore,
+    private val env: TaggingEnvironment,
+    private val clock: () -> Long = System::currentTimeMillis,
 ) {
+    constructor(
+        context: Context,
+        db: AppDatabase,
+        settings: Settings,
+        engines: EngineProvider,
+    ) : this(
+        store = RoomTaggingStore(db),
+        env = AndroidTaggingEnvironment(context, settings, engines),
+    )
+
     data class Result(
         val tagged: Int,
         val fallback: Int,
         val remaining: Int,
         val taggedIds: List<String>,
         val skippedNoModel: Boolean = false,
+        val taggedHosted: Int = 0,
+        val taggedOnDevice: Int = 0,
+        val loadError: String? = null,
     )
 
     companion object {
         const val MAX_ATTEMPTS = 2
         const val STOCK_WINDOW_MS = 14 * 86_400_000L
         const val MACRO_WINDOW_MS = 7 * 86_400_000L
+        private const val MAX_ERROR_CHARS = 120
+        private const val MAX_STOP_ERROR_CHARS = 200
+        private const val YIELD_NOTE = "Yielded to higher-priority run"
     }
 
     suspend fun pending(
         stocks: List<StockEntity>,
         now: Long,
-    ): List<StoryEntity> = db.stories().untagged(stocks.map { it.symbol }, now - STOCK_WINDOW_MS, now - MACRO_WINDOW_MS)
+    ): List<StoryEntity> = store.untagged(stocks.map { it.symbol }, now - STOCK_WINDOW_MS, now - MACRO_WINDOW_MS)
 
     private class Tally {
         var tagged = 0
+        var taggedHosted = 0
+        var taggedOnDevice = 0
         var fallback = 0
         val ids = mutableListOf<String>()
     }
@@ -79,10 +187,12 @@ class TaggingService(
     private data class Batched(
         val left: List<StoryEntity>,
         val stop: Stop?,
+        val yielded: Boolean,
     )
 
     /**
      * @param onlyIds restrict to these stories (watcher mode).
+     * @param shouldYield checked before each batch/story so a background run can yield to a waiting FULL run.
      * @param onModel the model reading right now (null once reading is over), for the progress UI.
      */
     suspend fun run(
@@ -90,6 +200,7 @@ class TaggingService(
         now: Long,
         deadline: Long,
         onlyIds: Set<String>? = null,
+        shouldYield: () -> Boolean = { false },
         progress: suspend (String) -> Unit,
         note: (String) -> Unit,
         onModel: suspend (ActiveModel?) -> Unit = {},
@@ -97,13 +208,16 @@ class TaggingService(
         val all = pending(stocks, now)
         val candidates = if (onlyIds != null) all.filter { it.id in onlyIds } else all
         if (candidates.isEmpty()) return Result(0, 0, all.size, emptyList())
-        return read(stocks, StoryTagUpdates.fairOrder(candidates, now), deadline, progress, note, onModel).also { onModel(null) }
+        return read(stocks, StoryTagUpdates.fairOrder(candidates, now), deadline, shouldYield, progress, note, onModel).also {
+            onModel(null)
+        }
     }
 
     private suspend fun read(
         stocks: List<StockEntity>,
         initial: List<StoryEntity>,
         deadline: Long,
+        shouldYield: () -> Boolean,
         progress: suspend (String) -> Unit,
         note: (String) -> Unit,
         onModel: suspend (ActiveModel?) -> Unit,
@@ -115,26 +229,30 @@ class TaggingService(
         var phoneNote: String? = null
 
         // 1. The user's hosted model, if chosen.
-        if (settings.useHosted) {
-            val provider = Providers.byId(settings.providerId).name
-            val hosted = engines.hostedEngine()
+        if (env.useHosted) {
+            val provider = Providers.byId(env.providerId).name
+            val hosted = env.hostedEngine()
             if (hosted == null) {
-                val missing = engines.missingHostedSetting() ?: "incomplete settings"
+                val missing = env.missingHostedSetting() ?: "incomplete settings"
                 note("Hosted model not set up ($missing)")
-                if (!settings.fallbackToLocal) return finish(stocks, tally, note)
+                if (!env.fallbackToLocal) return finish(stocks, tally, note)
                 phoneNote = "$provider isn't set up ($missing)"
             } else {
                 note("Model: ${hosted.description} · queue ${queue.size} · batches of ${hosted.batchSize}")
                 onModel(ActiveModel(hosted.description, onPhone = false))
                 progress("Reading news: 0/${queue.size}")
                 val out =
-                    runBatched(hosted, queue, names, deadline, tally, progress, note) { stop ->
+                    runBatched(hosted, queue, names, deadline, shouldYield, tally, progress, note) { stop ->
                         // Switch the label at once; batches already in flight still finish.
-                        val next = if (settings.fallbackToLocal) "switching to the phone" else "the rest waits for the next run"
+                        val next = if (env.fallbackToLocal) "switching to the phone" else "the rest waits for the next run"
                         onModel(ActiveModel(hosted.description, onPhone = false, note = "$provider ${stop.reason}: $next"))
                     }
                 queue = out.left
-                if (queue.isEmpty() || System.currentTimeMillis() >= deadline || !settings.fallbackToLocal) {
+                if (queue.isEmpty() || out.yielded || clock() >= deadline || !env.fallbackToLocal) {
+                    return finish(stocks, tally, note)
+                }
+                if (shouldYield()) {
+                    note(YIELD_NOTE)
                     return finish(stocks, tally, note)
                 }
                 phoneNote = out.stop?.let { "$provider ${it.reason}, so the phone reads the rest" }
@@ -143,49 +261,103 @@ class TaggingService(
             }
         }
 
+        if (shouldYield()) {
+            note(YIELD_NOTE)
+            return finish(stocks, tally, note)
+        }
+
         // 2. On-device model on the phone.
-        val model = settings.resolveModel()
+        val model = env.resolveModel()
         if (model == null) {
             note("Tagging skipped: no on-device model installed")
-            val r = finish(stocks, tally, note)
-            return r.copy(skippedNoModel = tally.tagged == 0)
+            return finish(stocks, tally, note, skippedNoModel = tally.tagged == 0)
         }
-        progress("Loading on-device model")
-        onModel(ActiveModel(ActiveModel.phoneName(model.name), onPhone = true, note = phoneNote))
-        val engine = LiteRtLmEngine.load(model, settings.backend, context.cacheDir)
-        onModel(ActiveModel(ActiveModel.phoneName(engine.description), onPhone = true, note = phoneNote))
-        note("Model: ${engine.description}, init %.1fs · queue ${queue.size}".format(engine.initSeconds))
-        val itemTagger = ItemTagger(engine)
-        val macroTagger = MacroTagger(engine)
-        try {
-            for ((i, story) in queue.withIndex()) {
-                if (System.currentTimeMillis() >= deadline) {
-                    note("Tagging time budget reached")
-                    break
-                }
-                progress("Reading ${i + 1}/${queue.size}: ${if (story.symbol == MACRO_SYMBOL) "market news" else story.symbol}")
-                val updated =
-                    if (story.symbol == MACRO_SYMBOL) {
-                        tagMacro(macroTagger, story, engine.description)
-                    } else {
-                        tagStock(itemTagger, story, names, engine.description)
-                    }
-                record(updated, tally)
-            }
-        } finally {
-            engine.close()
-        }
-        return finish(stocks, tally, note)
+        return readOnDevice(stocks, queue, names, model, phoneNote, deadline, shouldYield, tally, progress, note, onModel)
     }
+
+    private suspend fun readOnDevice(
+        stocks: List<StockEntity>,
+        queue: List<StoryEntity>,
+        names: Map<String, String>,
+        model: File,
+        phoneNote: String?,
+        deadline: Long,
+        shouldYield: () -> Boolean,
+        tally: Tally,
+        progress: suspend (String) -> Unit,
+        note: (String) -> Unit,
+        onModel: suspend (ActiveModel?) -> Unit,
+    ): Result {
+        var loaded: LoadedOnDeviceEngine? = null
+        var loadError: String? = null
+        try {
+            progress("Loading on-device model")
+            onModel(ActiveModel(ActiveModel.phoneName(model.name), onPhone = true, note = phoneNote))
+            loaded =
+                try {
+                    env.loadOnDevice(model, env.backend)
+                } catch (e: CancellationException) {
+                    throw e
+                } catch (e: Exception) {
+                    val detail = errorDetail(e)
+                    loadError = detail
+                    note("⚠ News not read: on-device model failed to load ($detail)")
+                    null
+                }
+            val engine = loaded?.engine
+            if (engine != null) {
+                onModel(ActiveModel(ActiveModel.phoneName(engine.description), onPhone = true, note = phoneNote))
+                note("Model: ${engine.description}, init %.1fs · queue ${queue.size}".format(engine.initSeconds))
+                val itemTagger = ItemTagger(engine)
+                val macroTagger = MacroTagger(engine)
+                for ((i, story) in queue.withIndex()) {
+                    if (shouldYield()) {
+                        note(YIELD_NOTE)
+                        break
+                    }
+                    if (clock() >= deadline) {
+                        note("Tagging time budget reached")
+                        break
+                    }
+                    progress("Reading ${i + 1}/${queue.size}: ${if (story.symbol == MACRO_SYMBOL) "market news" else story.symbol}")
+                    val updated =
+                        if (story.symbol == MACRO_SYMBOL) {
+                            tagMacro(macroTagger, story, engine.description)
+                        } else {
+                            tagStock(itemTagger, story, names, engine.description)
+                        }
+                    // ItemTagger/MacroTagger catch Throwable; check cancellation before persisting a bogus failure attempt.
+                    currentCoroutineContext().ensureActive()
+                    record(updated, tally, onPhone = true)
+                }
+            }
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            val detail = errorDetail(e)
+            loadError = loadError ?: detail
+            note("⚠ News not read: on-device tagging failed ($detail)")
+        } finally {
+            withContext(NonCancellable) {
+                loaded?.closeSuspending?.invoke()
+            }
+        }
+        return finish(stocks, tally, note, loadError = loadError)
+    }
+
+    private fun errorDetail(e: Exception): String =
+        e.message?.takeIf { it.isNotBlank() }?.take(MAX_ERROR_CHARS) ?: e::class.simpleName ?: "unknown error"
 
     private suspend fun record(
         updated: StoryEntity,
         tally: Tally,
+        onPhone: Boolean,
     ) {
-        db.stories().upsert(updated)
+        store.upsert(updated)
         when (updated.taggedBy) {
             "llm" -> {
                 tally.tagged++
+                if (onPhone) tally.taggedOnDevice++ else tally.taggedHosted++
                 tally.ids += updated.id
             }
 
@@ -199,23 +371,35 @@ class TaggingService(
         stocks: List<StockEntity>,
         tally: Tally,
         note: (String) -> Unit,
+        skippedNoModel: Boolean = false,
+        loadError: String? = null,
     ): Result {
-        val remaining = pending(stocks, System.currentTimeMillis()).size
+        val remaining = pending(stocks, clock()).size
         note("Tagging: ${tally.tagged} read, ${tally.fallback} gave up, $remaining waiting")
-        return Result(tally.tagged, tally.fallback, remaining, tally.ids)
+        return Result(
+            tagged = tally.tagged,
+            fallback = tally.fallback,
+            remaining = remaining,
+            taggedIds = tally.ids,
+            skippedNoModel = skippedNoModel,
+            taggedHosted = tally.taggedHosted,
+            taggedOnDevice = tally.taggedOnDevice,
+            loadError = loadError,
+        )
     }
 
     /**
      * Hosted engine: batches of company stories and of market stories, several requests in flight.
-     * Stops starting new batches as soon as the provider is out of usage, rejects the key, or keeps
-     * rate-limiting after the engine's own retries ([onStop] fires once, right then).
+     * Stops starting new batches as soon as the provider is out of usage, rejects the key, keeps
+     * rate-limiting after the engine's own retries ([onStop] fires once, right then), or [shouldYield] fires.
      * Returns the stories not handled, in queue order, so the phone can read them in the same run.
      */
     private suspend fun runBatched(
-        engine: OpenAiCompatEngine,
+        engine: LlmEngine,
         queue: List<StoryEntity>,
         names: Map<String, String>,
         deadline: Long,
+        shouldYield: () -> Boolean,
         tally: Tally,
         progress: suspend (String) -> Unit,
         note: (String) -> Unit,
@@ -226,44 +410,57 @@ class TaggingService(
         val macro = queue.filter { it.symbol == MACRO_SYMBOL }.chunked(engine.batchSize)
         // Interleave so neither kind waits for the other.
         val batches = (0 until maxOf(company.size, macro.size)).flatMap { i -> listOfNotNull(company.getOrNull(i), macro.getOrNull(i)) }
-        val done =
-            ConcurrentHashMap
-                .newKeySet<String>()
-        val stop =
-            java.util.concurrent.atomic
-                .AtomicReference<Stop?>(null)
+        val done = ConcurrentHashMap.newKeySet<String>()
+        val stop = AtomicReference<Stop?>(null)
+        val yielded = AtomicBoolean(false)
         val gate = Semaphore(engine.parallelism)
         val lock = Mutex()
-        var finished = 0
         coroutineScope {
             batches
                 .map { batch ->
                     async {
+                        if (stop.get() != null || yielded.get() || clock() >= deadline) return@async
                         gate.withPermit {
-                            if (stop.get() != null || System.currentTimeMillis() >= deadline) return@withPermit
+                            if (stop.get() != null || yielded.get() || clock() >= deadline) return@withPermit
+                            if (shouldYield()) {
+                                yielded.set(true)
+                                return@withPermit
+                            }
                             try {
                                 val isMacro = batch.first().symbol == MACRO_SYMBOL
                                 if (isMacro) {
-                                    val r = tagger.macro(batch.map { MacroInput(it.title, it.body, it.source) })
-                                    r.gen?.let { settings.addUsage(it.prefillTokens ?: 0, it.decodeTokens ?: 0) }
+                                    val r =
+                                        tagger.macro(
+                                            batch.map { MacroInput(it.title, it.body, it.source) },
+                                            deadlineMs = deadline,
+                                        )
+                                    r.gen?.let { env.addUsage(it.prefillTokens ?: 0, it.decodeTokens ?: 0) }
                                     lock.withLock {
                                         batch.forEachIndexed { i, s ->
                                             val parse = r.byIndex[i]
-                                            record(StoryTagUpdates.applyMacro(s, parse, r.gen?.text.orEmpty(), engine.description), tally)
+                                            record(
+                                                StoryTagUpdates.applyMacro(s, parse, r.gen?.text.orEmpty(), engine.description),
+                                                tally,
+                                                onPhone = false,
+                                            )
                                             done += s.id
                                         }
                                     }
                                 } else {
                                     val r =
                                         tagger.company(
-                                            batch.map { TagInput(names[it.symbol] ?: it.symbol, it.symbol, it.source, it.title, it.body) },
+                                            batch.map {
+                                                TagInput(names[it.symbol] ?: it.symbol, it.symbol, it.source, it.title, it.body)
+                                            },
+                                            deadlineMs = deadline,
                                         )
-                                    r.gen?.let { settings.addUsage(it.prefillTokens ?: 0, it.decodeTokens ?: 0) }
+                                    r.gen?.let { env.addUsage(it.prefillTokens ?: 0, it.decodeTokens ?: 0) }
                                     lock.withLock {
                                         batch.forEachIndexed { i, s ->
                                             record(
                                                 StoryTagUpdates.applyStock(s, r.byIndex[i], r.gen?.text.orEmpty(), engine.description),
                                                 tally,
+                                                onPhone = false,
                                             )
                                             done += s.id
                                         }
@@ -275,28 +472,35 @@ class TaggingService(
                                     HostedException.Kind.AUTH, HostedException.Kind.QUOTA, HostedException.Kind.RATE_LIMIT -> {
                                         val s = Stop(e.kind, e.message)
                                         if (stop.compareAndSet(null, s)) {
-                                            note("Hosted model stopped (${e.kind.name.lowercase()}): ${e.message?.take(200)}")
+                                            note(
+                                                "Hosted model stopped (${e.kind.name.lowercase()}): ${e.message?.take(
+                                                    MAX_STOP_ERROR_CHARS,
+                                                )}",
+                                            )
                                             onStop(s)
                                         }
                                     }
 
                                     else -> {
-                                        note("Batch failed (${e.kind.name.lowercase()}): ${e.message?.take(120)}")
+                                        note("Batch failed (${e.kind.name.lowercase()}): ${e.message?.take(MAX_ERROR_CHARS)}")
                                     }
                                 }
                             } catch (e: CancellationException) {
                                 throw e
                             } catch (e: Exception) {
-                                note("Batch failed: ${e.message?.take(120)}")
+                                note("Batch failed: ${e.message?.take(MAX_ERROR_CHARS)}")
                             }
-                            lock.withLock { finished++ }
                             progress("Reading news: ${done.size}/${queue.size}")
                         }
                     }
                 }.awaitAll()
         }
-        if (System.currentTimeMillis() >= deadline) note("Tagging time budget reached")
-        return Batched(queue.filter { it.id !in done }, stop.get())
+        if (yielded.get()) {
+            note(YIELD_NOTE)
+        } else if (clock() >= deadline) {
+            note("Tagging time budget reached")
+        }
+        return Batched(queue.filter { it.id !in done }, stop.get(), yielded.get())
     }
 
     private suspend fun tagStock(

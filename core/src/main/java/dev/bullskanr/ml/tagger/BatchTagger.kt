@@ -37,7 +37,10 @@ class BatchTagger(
 You will receive several numbered items. Judge each one independently.
 Reply with one JSON object {"items": [...]} containing exactly one entry per item, each with its "id".""".trimEnd()
 
-    suspend fun company(inputs: List<TagInput>): BatchResult<TagParse> {
+    suspend fun company(
+        inputs: List<TagInput>,
+        deadlineMs: Long? = null,
+    ): BatchResult<TagParse> {
         val user = inputs.withIndex().joinToString("\n\n") { (i, it) -> "Item id: $i\n" + TagPrompt.user(it) }
         val gen =
             engine.generate(
@@ -48,6 +51,7 @@ Reply with one JSON object {"items": [...]} containing exactly one entry per ite
                     maxOutputTokens = 70 * inputs.size + 60,
                     temperature = 0.0,
                     reusePrefix = false,
+                    deadlineMs = deadlineMs,
                 ),
             )
         return BatchResult(
@@ -60,7 +64,10 @@ Reply with one JSON object {"items": [...]} containing exactly one entry per ite
         )
     }
 
-    suspend fun macro(inputs: List<MacroInput>): BatchResult<MacroParse> {
+    suspend fun macro(
+        inputs: List<MacroInput>,
+        deadlineMs: Long? = null,
+    ): BatchResult<MacroParse> {
         val user = inputs.withIndex().joinToString("\n\n") { (i, it) -> "Item id: $i\n" + MacroPrompt.user(it.title, it.body, it.source) }
         val gen =
             engine.generate(
@@ -71,6 +78,7 @@ Reply with one JSON object {"items": [...]} containing exactly one entry per ite
                     maxOutputTokens = 140 * inputs.size + 60,
                     temperature = 0.0,
                     reusePrefix = false,
+                    deadlineMs = deadlineMs,
                 ),
             )
         return BatchResult(

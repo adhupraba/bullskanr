@@ -90,7 +90,7 @@ object HostedModels {
         return ids.distinct().sorted() to result.size
     }
 
-    private fun get(
+    private suspend fun get(
         client: OkHttpClient,
         url: String,
         apiKey: String,

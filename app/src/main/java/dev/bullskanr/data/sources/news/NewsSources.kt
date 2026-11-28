@@ -1,14 +1,16 @@
 package dev.bullskanr.data.sources.news
 
-import android.util.Xml
 import dev.bullskanr.data.net.Http
 import dev.bullskanr.domain.Dates
+import dev.bullskanr.domain.runCatchingCancellable
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
-import org.xmlpull.v1.XmlPullParser
+import java.io.InputStream
 import java.net.URLEncoder
+
+private const val MAX_RSS_BYTES = Http.DEFAULT_MAX_STRING_BYTES
 
 /** A news item from any source, before it is linked to a stock. */
 data class RawNews(
@@ -47,7 +49,7 @@ object OutletFeeds {
         val items = mutableListOf<RawNews>()
         val errors = mutableListOf<String>()
         for (f in all) {
-            runCatching { Rss.parse(Http.getString(f.url), f.name) }
+            runCatchingCancellable { Rss.parse(Http.getBytes(f.url, maxBytes = MAX_RSS_BYTES), f.name) }
                 .onSuccess { items += it }
                 .onFailure { errors += "${f.name}: ${it.message?.take(60)}" }
         }
@@ -93,19 +95,21 @@ object MacroNews {
 
     suspend fun search(query: String): List<RawNews> {
         val q = URLEncoder.encode("$query when:2d", "UTF-8")
-        return Rss.parse(Http.getString("https://news.google.com/rss/search?q=$q&hl=en-IN&gl=IN&ceid=IN:en"), "Google News").take(PER_QUERY)
+        val bytes = Http.getBytes("https://news.google.com/rss/search?q=$q&hl=en-IN&gl=IN&ceid=IN:en", maxBytes = MAX_RSS_BYTES)
+        return Rss.parse(bytes, "Google News").take(PER_QUERY)
     }
 
     /** RBI press releases (policy decisions, regulatory actions). */
-    suspend fun rbi(): List<RawNews> = Rss.parse(Http.getString("https://www.rbi.org.in/pressreleases_rss.xml"), "RBI press release")
+    suspend fun rbi(): List<RawNews> =
+        Rss.parse(Http.getBytes("https://www.rbi.org.in/pressreleases_rss.xml", maxBytes = MAX_RSS_BYTES), "RBI press release")
 }
 
 object GoogleNews {
     /** Company-specific search, India edition, last 7 days. */
     suspend fun search(companyQuery: String): List<RawNews> {
         val q = URLEncoder.encode("\"$companyQuery\" when:7d", "UTF-8")
-        val xml = Http.getString("https://news.google.com/rss/search?q=$q&hl=en-IN&gl=IN&ceid=IN:en")
-        return Rss.parse(xml, "Google News")
+        val bytes = Http.getBytes("https://news.google.com/rss/search?q=$q&hl=en-IN&gl=IN&ceid=IN:en", maxBytes = MAX_RSS_BYTES)
+        return Rss.parse(bytes, "Google News")
     }
 }
 
@@ -145,10 +149,8 @@ object KeyedNewsApis {
         val q = URLEncoder.encode("\"$companyQuery\"", "UTF-8")
         val body =
             Http.getString(
-                "https://newsdata.io/api/1/latest?apikey=${URLEncoder.encode(
-                    apiKey,
-                    "UTF-8",
-                )}&q=$q&country=in&language=en&category=business",
+                "https://newsdata.io/api/1/latest?q=$q&country=in&language=en&category=business",
+                mapOf("X-ACCESS-KEY" to apiKey.trim()),
             )
         val data = (json.parseToJsonElement(body) as? JsonObject)?.get("results") as? JsonArray ?: return emptyList()
         return data.filterIsInstance<JsonObject>().mapNotNull { o ->
@@ -158,7 +160,7 @@ object KeyedNewsApis {
                 o.str("description").orEmpty(),
                 o.str("link").orEmpty(),
                 "NewsData · " + (o.str("source_name") ?: o.str("source_id") ?: "?"),
-                Dates.parseDateTime(o.str("pubDate")) ?: Dates.parseRss(o.str("pubDate")),
+                Dates.parseUtcDateTime(o.str("pubDate")) ?: Dates.parseRss(o.str("pubDate")),
             )
         }
     }
@@ -172,78 +174,45 @@ object KeyedNewsApis {
 }
 
 object Rss {
+    /** Parses RSS 2.0 (and Atom entries) from raw [bytes], honoring declared XML encodings. */
+    fun parse(
+        bytes: ByteArray,
+        defaultSource: String,
+    ): List<RawNews> = toRawNews(RssXml.parseItems(bytes), defaultSource)
+
+    /** Parses RSS 2.0 (and Atom entries) from an [InputStream], honoring declared XML encodings. */
+    fun parse(
+        input: InputStream,
+        defaultSource: String,
+    ): List<RawNews> = parse(input.readBytes(), defaultSource)
+
     /** Parses RSS 2.0 (and Atom entries) into [RawNews]. */
     fun parse(
         xml: String,
         defaultSource: String,
-    ): List<RawNews> {
-        val parser = Xml.newPullParser()
-        parser.setFeature(XmlPullParser.FEATURE_PROCESS_NAMESPACES, false)
-        parser.setInput(xml.reader())
-        val out = mutableListOf<RawNews>()
-        var inItem = false
-        var tag: String? = null
-        var linkHref: String? = null
-        val f = HashMap<String, StringBuilder>()
-        while (parser.next() != XmlPullParser.END_DOCUMENT) {
-            when (parser.eventType) {
-                XmlPullParser.START_TAG -> {
-                    tag = parser.name
-                    if (tag == "item" || tag == "entry") {
-                        inItem = true
-                        f.clear()
-                        linkHref = null
-                    }
-                    if (inItem && tag == "link") parser.getAttributeValue(null, "href")?.let { linkHref = it }
-                }
+    ): List<RawNews> = toRawNews(RssXml.parseItems(xml), defaultSource)
 
-                XmlPullParser.TEXT -> {
-                    if (inItem) tag?.let { t -> f.getOrPut(t) { StringBuilder() }.append(parser.text) }
-                }
-
-                XmlPullParser.END_TAG -> {
-                    if (parser.name == "item" || parser.name == "entry") {
-                        inItem = false
-                        val source = f["source"]?.toString()?.trim().orEmpty()
-                        var title = clean(f["title"]?.toString().orEmpty())
-                        if (source.isNotEmpty()) title = title.removeSuffix(" - $source")
-                        if (title.isNotBlank()) {
-                            out +=
-                                RawNews(
-                                    title = title,
-                                    body = clean(f["description"]?.toString() ?: f["summary"]?.toString() ?: ""),
-                                    url =
-                                        (f["link"]?.toString()?.trim()?.ifEmpty { null } ?: linkHref ?: f["guid"]?.toString()?.trim())
-                                            .orEmpty(),
-                                    source =
-                                        if (defaultSource == "Google News" &&
-                                            source.isNotEmpty()
-                                        ) {
-                                            "Google News · $source"
-                                        } else {
-                                            defaultSource
-                                        },
-                                    publishedAt =
-                                        Dates.parseRss(f["pubDate"]?.toString() ?: f["published"]?.toString() ?: f["updated"]?.toString()),
-                                )
-                        }
-                    }
-                    tag = null
-                }
-            }
+    private fun toRawNews(
+        items: List<ParsedFeedItem>,
+        defaultSource: String,
+    ): List<RawNews> =
+        items.mapNotNull { item ->
+            val f = item.fields
+            val source = f["source"]?.trim().orEmpty()
+            var title = RssXml.cleanHtml(f["title"].orEmpty())
+            if (source.isNotEmpty()) title = title.removeSuffix(" - $source").trim()
+            if (title.isBlank()) return@mapNotNull null
+            RawNews(
+                title = title,
+                body = RssXml.cleanHtml(f["description"] ?: f["summary"] ?: f["content"] ?: ""),
+                url = (f["link"]?.trim()?.ifEmpty { null } ?: item.linkHref ?: f["guid"]?.trim()).orEmpty(),
+                source =
+                    if (defaultSource == "Google News" && source.isNotEmpty()) {
+                        "Google News · $source"
+                    } else {
+                        defaultSource
+                    },
+                publishedAt = Dates.parseRss(f["pubDate"] ?: f["published"] ?: f["updated"]),
+            )
         }
-        return out
-    }
-
-    private fun clean(s: String) =
-        s
-            .replace(Regex("<[^>]+>"), " ")
-            .replace("&nbsp;", " ")
-            .replace("&amp;", "&")
-            .replace("&quot;", "\"")
-            .replace("&#39;", "'")
-            .replace("&lt;", "<")
-            .replace("&gt;", ">")
-            .replace(Regex("\\s+"), " ")
-            .trim()
 }

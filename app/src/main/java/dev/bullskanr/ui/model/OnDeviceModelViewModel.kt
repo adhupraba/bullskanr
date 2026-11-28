@@ -16,6 +16,10 @@ import dev.bullskanr.ml.models.ModelSpec
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.NonCancellable
+import kotlinx.coroutines.cancelAndJoin
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -123,6 +127,7 @@ class OnDeviceModelViewModel(
     val state: StateFlow<OnDeviceState> = _state.asStateFlow()
 
     private var engine: LiteRtLmEngine? = null
+    private var loadJob: Job? = null
     private val io = Dispatchers.IO.limitedParallelism(1)
 
     /** Model + backend choice is shared with scheduled analysis runs. */
@@ -236,7 +241,7 @@ class OnDeviceModelViewModel(
         _state.update(optimistic)
         viewModelScope.launch {
             val changed = withContext(io) { persistAndCheckChanged() }
-            if (changed && engine != null) {
+            if (changed && (engine != null || loadJob?.isActive == true)) {
                 unloadEngineNow()
                 refreshDeviceNow()
             }
@@ -317,20 +322,29 @@ class OnDeviceModelViewModel(
                 _state.update { it.copy(message = "No model selected. Download or import a .litertlm first.") }
                 return
             }
-        viewModelScope.launch {
-            unloadEngineNow()
-            _state.update { it.copy(engine = EngineStatus.Loading) }
-            try {
-                val cache = withContext(Dispatchers.IO) { getApplication<Application>().cacheDir }
-                val e = LiteRtLmEngine.load(model, _state.value.backend, cache)
-                engine = e
-                _state.update { it.copy(engine = EngineStatus.Ready(e.description, e.initSeconds)) }
-            } catch (t: Throwable) {
-                if (t is CancellationException) throw t
-                _state.update { it.copy(engine = EngineStatus.Failed(t.toString())) }
+        val previousLoad = loadJob
+        loadJob =
+            viewModelScope.launch {
+                previousLoad?.cancelAndJoin()
+                unloadLoadedEngine()
+                _state.update { it.copy(engine = EngineStatus.Loading) }
+                var loaded: LiteRtLmEngine? = null
+                try {
+                    val cache = withContext(Dispatchers.IO) { getApplication<Application>().cacheDir }
+                    loaded = LiteRtLmEngine.load(model, _state.value.backend, cache)
+                    // If cancelled right as load returns (e.g. onCleared or unload), close cleanly instead of leaking.
+                    ensureActive()
+                    engine = loaded
+                    val ready = loaded
+                    loaded = null
+                    _state.update { it.copy(engine = EngineStatus.Ready(ready.description, ready.initSeconds)) }
+                } catch (t: Throwable) {
+                    loaded?.let { e -> withContext(NonCancellable) { e.closeSuspending() } }
+                    if (t is CancellationException) throw t
+                    _state.update { it.copy(engine = EngineStatus.Failed(t.toString())) }
+                }
+                refreshDeviceNow()
             }
-            refreshDeviceNow()
-        }
     }
 
     override fun unloadEngine() {
@@ -341,10 +355,20 @@ class OnDeviceModelViewModel(
     }
 
     private suspend fun unloadEngineNow() {
+        loadJob?.cancelAndJoin()
+        loadJob = null
+        unloadLoadedEngine()
+    }
+
+    private suspend fun unloadLoadedEngine() {
         benchmarks.cancelAndJoin()
-        engine?.let { e -> withContext(Dispatchers.IO) { e.close() } }
+        val current = engine
         engine = null
-        _state.update { it.copy(engine = EngineStatus.Unloaded) }
+        try {
+            current?.let { e -> withContext(NonCancellable) { e.closeSuspending() } }
+        } finally {
+            _state.update { it.copy(engine = EngineStatus.Unloaded) }
+        }
     }
 
     override fun runFixtures() = benchmarks.runFixtures(engine)
@@ -359,6 +383,7 @@ class OnDeviceModelViewModel(
     override fun runGold5Min() = benchmarks.runGold5Min(engine)
 
     override fun onCleared() {
+        loadJob?.cancel()
         engine?.close()
         engine = null
     }
