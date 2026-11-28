@@ -158,7 +158,7 @@ class StockDetailViewModel(
         stock: StockEntity,
         horizon: String,
     ) = viewModelScope.launch {
-        db.stocks().upsert(stock.copy(horizon = horizon))
+        db.stocks().updateHorizon(stock.symbol, horizon)
         graph.rescorer.request() // horizon picks the weights and thresholds
     }
 
@@ -166,14 +166,14 @@ class StockDetailViewModel(
         stock: StockEntity,
         sector: String,
     ) = viewModelScope.launch {
-        db.stocks().upsert(stock.copy(sector = sector))
+        db.stocks().setUserSector(stock.symbol, sector)
         graph.rescorer.request() // sector decides how macro news affects the stock
     }
 
     fun saveAliases(
         stock: StockEntity,
         aliases: String,
-    ) = viewModelScope.launch { db.stocks().upsert(stock.copy(aliases = aliases)) }
+    ) = viewModelScope.launch { db.stocks().updateAliases(stock.symbol, aliases) }
 
     /**
      * Stops tracking the stock and forgets the position and its verdict history, so re-adding it later starts fresh.

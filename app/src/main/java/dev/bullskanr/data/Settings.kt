@@ -69,19 +69,16 @@ class Settings(
         updateSchedule { it.copy(times = it.times - t) }
     }
 
-    var marketauxKey: String
-        get() = prefs.getString("marketaux", "").orEmpty()
-        set(v) {
-            prefs.edit().putString("marketaux", v.trim()).apply()
-            changed()
-        }
-
-    var newsDataKey: String
-        get() = prefs.getString("newsdata", "").orEmpty()
-        set(v) {
-            prefs.edit().putString("newsdata", v.trim()).apply()
-            changed()
-        }
+    /**
+     * One-time migration of legacy plain-text Marketaux and NewsData keys out of `settings` into encrypted
+     * [SecretStore], removing the plain-text preference entries afterwards.
+     */
+    fun migrateNewsKeysTo(secrets: SecretStore) {
+        secrets.migrateNewsKeys(
+            readPlaintext = { key -> prefs.getString(key, null) },
+            removePlaintext = { key -> prefs.edit().remove(key).apply() },
+        )
+    }
 
     var backend: BackendChoice
         get() = runCatching { BackendChoice.valueOf(prefs.getString("backend", "GPU")!!) }.getOrDefault(BackendChoice.GPU)
@@ -109,6 +106,20 @@ class Settings(
         get() = prefs.getStringSet("noDataDates", emptySet()).orEmpty().toSet()
         set(v) {
             prefs.edit().putStringSet("noDataDates", v).apply()
+        }
+
+    /** One-time startup repair flag: clears pre-fix [noDataDates] entries from non-404 errors. */
+    var repairedNoDataDates: Boolean
+        get() = prefs.getBoolean("repairedNoDataDates", false)
+        set(v) {
+            prefs.edit().putBoolean("repairedNoDataDates", v).apply()
+        }
+
+    /** One-time startup repair flag: retries filings previously marked processed after parse failures. */
+    var repairedFailedFilings: Boolean
+        get() = prefs.getBoolean("repairedFailedFilings", false)
+        set(v) {
+            prefs.edit().putBoolean("repairedFailedFilings", v).apply()
         }
 
     /** Minutes of on-device tagging per scheduled run; the rest is read by the catch-up job while charging. */

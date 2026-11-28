@@ -12,6 +12,13 @@ interface ItemDao {
     @Insert(onConflict = OnConflictStrategy.IGNORE)
     suspend fun insertIgnore(items: List<ItemEntity>): List<Long>
 
+    /** Returns items that were persisted without a linked story (e.g., from an interrupted run), oldest first. */
+    @Query("SELECT * FROM items WHERE symbol = :symbol AND kind = :kind AND storyId IS NULL ORDER BY publishedAt ASC")
+    suspend fun unassigned(
+        symbol: String,
+        kind: String,
+    ): List<ItemEntity>
+
     @Query("UPDATE items SET storyId = :storyId WHERE id = :id")
     suspend fun setStory(
         id: String,

@@ -14,7 +14,7 @@ import androidx.room.RoomDatabase
         OwnershipEntity::class, PriceEntity::class, SignalEntity::class, RunEntity::class,
         PriceHistoryEntity::class, IndexHistoryEntity::class, FlowEntity::class,
     ],
-    version = 6,
+    version = 7,
     exportSchema = true,
     autoMigrations = [
         AutoMigration(from = 3, to = 4),
@@ -22,6 +22,8 @@ import androidx.room.RoomDatabase
         AutoMigration(from = 4, to = 5),
         // v6: (symbol, id) index on signals for latest-per-symbol queries.
         AutoMigration(from = 5, to = 6),
+        // v7: track whether the user explicitly chose a stock's sector.
+        AutoMigration(from = 6, to = 7),
     ],
 )
 abstract class AppDatabase : RoomDatabase() {

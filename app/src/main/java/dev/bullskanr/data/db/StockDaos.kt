@@ -41,6 +41,41 @@ interface StockDao {
     @Upsert
     suspend fun upsert(stock: StockEntity)
 
+    @Query("UPDATE stocks SET horizon = :horizon WHERE symbol = :symbol")
+    suspend fun updateHorizon(
+        symbol: String,
+        horizon: String,
+    )
+
+    @Query("UPDATE stocks SET sector = :sector, sectorUserChosen = 1 WHERE symbol = :symbol")
+    suspend fun setUserSector(
+        symbol: String,
+        sector: String,
+    )
+
+    @Query("UPDATE stocks SET aliases = :aliases WHERE symbol = :symbol")
+    suspend fun updateAliases(
+        symbol: String,
+        aliases: String,
+    )
+
+    @Query(
+        "UPDATE stocks SET industry = :industry, " +
+            "sector = CASE WHEN sectorUserChosen = 0 AND sector = 'OTHER' THEN :sector ELSE sector END " +
+            "WHERE symbol = :symbol AND industry = ''",
+    )
+    suspend fun updateIndustryAndSectorIfUnknown(
+        symbol: String,
+        industry: String,
+        sector: String,
+    )
+
+    @Query("UPDATE stocks SET sector = :sector WHERE symbol = :symbol AND sectorUserChosen = 0 AND sector = 'OTHER'")
+    suspend fun updateAutoSectorIfOther(
+        symbol: String,
+        sector: String,
+    )
+
     @Query("DELETE FROM stocks WHERE symbol = :symbol")
     suspend fun delete(symbol: String)
 }

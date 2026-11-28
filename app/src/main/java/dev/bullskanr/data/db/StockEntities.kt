@@ -1,5 +1,6 @@
 package dev.bullskanr.data.db
 
+import androidx.room.ColumnInfo
 import androidx.room.Entity
 import androidx.room.Index
 import androidx.room.PrimaryKey
@@ -28,6 +29,9 @@ data class StockEntity(
     val sector: String = "OTHER",
     /** LONG or SWING (domain.engine.Horizon). */
     val horizon: String = "LONG",
+    /** True once the user explicitly chooses a sector, so auto-detection never overrides "OTHER". */
+    @ColumnInfo(defaultValue = "0")
+    val sectorUserChosen: Boolean = false,
 )
 
 /** User's position. One aggregated lot per stock (qty, average price, first buy date). */
