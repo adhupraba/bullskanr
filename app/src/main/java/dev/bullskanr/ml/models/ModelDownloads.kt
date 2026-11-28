@@ -28,7 +28,6 @@ import okhttp3.Request
 import java.io.File
 import java.io.IOException
 import java.io.RandomAccessFile
-import java.security.MessageDigest
 import java.util.concurrent.TimeUnit
 
 /** UI-facing state of one catalog model. */
@@ -90,9 +89,11 @@ object ModelDownloads {
     ) {
         cancel(context, spec)
         forget(context)
-        val dir = BullSkanrApp.graph(context).settings.modelsDir
+        val settings = BullSkanrApp.graph(context).settings
+        val dir = settings.modelsDir
         File(dir, spec.fileName).delete()
-        File(dir, spec.fileName + ".part").delete()
+        File(dir, spec.fileName + ModelFileNames.PART_SUFFIX).delete()
+        settings.setCheckedModel(spec.fileName, null)
     }
 
     /**
@@ -149,7 +150,7 @@ object ModelDownloads {
     fun partialBytes(
         dir: File,
         spec: ModelSpec,
-    ) = File(dir, spec.fileName + ".part").let { if (it.exists()) it.length() else 0L }
+    ) = File(dir, spec.fileName + ModelFileNames.PART_SUFFIX).let { if (it.exists()) it.length() else 0L }
 }
 
 /**
@@ -198,20 +199,18 @@ class ModelDownloadWorker(
         val dir = BullSkanrApp.graph(applicationContext).settings.modelsDir
         val target = File(dir, spec.fileName)
         if (target.exists() && target.length() == spec.sizeBytes) return Result.success()
-        val part = File(dir, spec.fileName + ".part")
+        val part = File(dir, spec.fileName + ModelFileNames.PART_SUFFIX)
 
         val needed = spec.sizeBytes - (if (part.exists()) part.length() else 0L)
         val free = StatFs(dir.absolutePath).availableBytes
-        if (free < needed + 300L * 1024 * 1024) {
-            return fail("Not enough storage: need %.1f GB free, have %.1f GB".format(needed / 1e9, free / 1e9))
-        }
+        if (!ModelStorage.hasRoom(free, needed)) return fail(ModelStorage.notEnoughMessage(needed, free))
 
         runCatching { setForeground(foreground("Connecting…", null)) }
         return try {
             download(spec, part)
             setProgress(workDataOf(KEY_VERIFYING to true))
             runCatching { setForeground(foreground("Verifying file…", null)) }
-            val actual = sha256(part)
+            val actual = ModelVerifier.sha256(part)
             if (part.length() != spec.sizeBytes || !actual.equals(spec.sha256, ignoreCase = true)) {
                 part.delete()
                 return fail("Downloaded file failed verification; please try again")
@@ -219,6 +218,7 @@ class ModelDownloadWorker(
             val settings = BullSkanrApp.graph(applicationContext).settings
             val hadModel = settings.resolveModel() != null
             if (!part.renameTo(target)) return fail("Could not move model into place")
+            ModelVerifier.recordChecked(target, settings)
             // Only auto-select when this is the first model on the phone; never switch the user's choice.
             if (!hadModel) settings.modelFileName = spec.fileName
             Result.success()
@@ -277,21 +277,6 @@ class ModelDownloadWorker(
                 }
             }
     }
-
-    private suspend fun sha256(f: File): String =
-        withContext(Dispatchers.IO) {
-            val md = MessageDigest.getInstance("SHA-256")
-            f.inputStream().use { input ->
-                val buf = ByteArray(1 shl 20)
-                while (true) {
-                    coroutineContext.ensureActive()
-                    val n = input.read(buf)
-                    if (n < 0) break
-                    md.update(buf, 0, n)
-                }
-            }
-            md.digest().joinToString("") { "%02x".format(it) }
-        }
 
     private fun fail(msg: String) = Result.failure(workDataOf(KEY_ERROR to msg))
 }

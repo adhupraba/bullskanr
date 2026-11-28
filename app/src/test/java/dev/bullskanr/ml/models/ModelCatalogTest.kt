@@ -14,6 +14,9 @@ class ModelCatalogTest {
         for (spec in ModelCatalog.all) {
             assertTrue(spec.fileName.endsWith(".litertlm"), spec.fileName)
             assertTrue(spec.url.startsWith("https://huggingface.co/") && spec.url.contains("/resolve/"), spec.url)
+            // MODEL-08: a fixed commit, never a branch, so the bytes can't change under the fixed SHA-256.
+            assertTrue(Regex("/resolve/[0-9a-f]{40}/").containsMatchIn(spec.url), spec.url)
+            assertTrue(spec.url.endsWith("/" + spec.fileName), spec.url)
             assertTrue(spec.sizeBytes > 0L, spec.id)
             assertTrue(Regex("^[0-9a-f]{64}$").matches(spec.sha256), spec.sha256)
             assertEquals(spec, ModelCatalog.byId(spec.id))

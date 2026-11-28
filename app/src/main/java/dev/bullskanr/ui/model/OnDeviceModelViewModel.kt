@@ -2,17 +2,14 @@ package dev.bullskanr.ui.model
 
 import android.app.Application
 import android.net.Uri
-import android.provider.OpenableColumns
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import dev.bullskanr.BullSkanrApp
-import dev.bullskanr.lab.LabRow
-import dev.bullskanr.lab.LabSummary
 import dev.bullskanr.ml.engine.BackendChoice
 import dev.bullskanr.ml.engine.LiteRtLmEngine
 import dev.bullskanr.ml.models.ModelDownloads
-import dev.bullskanr.ml.models.ModelFileNames
 import dev.bullskanr.ml.models.ModelSpec
+import dev.bullskanr.ml.models.ModelVerifier
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
@@ -27,94 +24,6 @@ import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import java.io.File
-
-sealed interface EngineStatus {
-    data object Unloaded : EngineStatus
-
-    data object Loading : EngineStatus
-
-    data class Ready(
-        val description: String,
-        val initSeconds: Double,
-    ) : EngineStatus
-
-    data class Failed(
-        val message: String,
-    ) : EngineStatus
-}
-
-/** On-device model files, the loaded engine and benchmark runs. */
-data class OnDeviceState(
-    val modelsDir: String = "",
-    val modelFiles: List<File> = emptyList(),
-    val selectedModel: File? = null,
-    val backend: BackendChoice = BackendChoice.GPU,
-    val tagBudgetMinutes: Int = 12,
-    val engine: EngineStatus = EngineStatus.Unloaded,
-    val importProgress: Float? = null,
-    val constrainedJson: Boolean = true,
-    val reusePrefix: Boolean = true,
-    val liveCompany: String = "Reliance Industries",
-    val liveSymbol: String = "RELIANCE",
-    val running: Boolean = false,
-    val runLabel: String = "",
-    val progress: Pair<Int, Int>? = null,
-    val rows: List<LabRow> = emptyList(),
-    val summary: LabSummary? = null,
-    val device: DeviceSnapshot? = null,
-    val deviceAtStart: DeviceSnapshot? = null,
-    val totalSeconds: Double? = null,
-    val message: String? = null,
-    val goldSummary: String? = null,
-)
-
-/** What the on-device model card can ask for. */
-interface OnDeviceModelActions {
-    fun refreshModels()
-
-    fun select(file: File)
-
-    fun selectFile(name: String)
-
-    fun download(
-        spec: ModelSpec,
-        wifiOnly: Boolean,
-    )
-
-    fun cancelDownload(spec: ModelSpec)
-
-    fun deleteModel(spec: ModelSpec)
-
-    fun setBackend(backend: BackendChoice)
-
-    fun setTagBudget(minutes: Int)
-}
-
-/** What the benchmark card can ask for. */
-interface BenchmarkActions {
-    fun loadEngine()
-
-    fun unloadEngine()
-
-    fun runFixtures()
-
-    fun runLive()
-
-    fun runGold()
-
-    fun runGold5Min()
-
-    fun cancel()
-
-    fun setConstrained(on: Boolean)
-
-    fun setReusePrefix(on: Boolean)
-
-    fun setLive(
-        company: String,
-        symbol: String,
-    )
-}
 
 /** Model tab, on-device part: model files (download, import, select), backend, reading budget, and benchmarks. */
 @OptIn(ExperimentalCoroutinesApi::class)
@@ -135,6 +44,7 @@ class OnDeviceModelViewModel(
     private val settings by lazy { graph.settings }
     private val engines by lazy { graph.engines }
     private val modelsDir: File by lazy { settings.modelsDir }
+    private val importer = ModelImporter(app.contentResolver, { modelsDir }, { settings })
     private val benchmarks =
         ModelBenchmarkRunner(
             app = app,
@@ -163,6 +73,7 @@ class OnDeviceModelViewModel(
         val (dirPath, files, selected) =
             withContext(Dispatchers.IO) {
                 settings.notifyChanged()
+                importer.sweepStale()
                 val dir = modelsDir
                 val list =
                     dir
@@ -265,56 +176,32 @@ class OnDeviceModelViewModel(
 
     fun dismissMessage() = _state.update { it.copy(message = null) }
 
-    /** Copies a picked .litertlm file into app storage (one-time, several GB). */
+    /** Copies a picked .litertlm file into app storage (one-time, several GB), then makes it the model in use. */
     fun importModel(uri: Uri) {
         viewModelScope.launch {
-            val app = getApplication<Application>()
             try {
-                val (rawName, size) =
-                    withContext(Dispatchers.IO) {
-                        app.contentResolver.query(uri, null, null, null, null)?.use { c ->
-                            c.moveToFirst()
-                            val n = c.getString(c.getColumnIndexOrThrow(OpenableColumns.DISPLAY_NAME))
-                            val sIdx = c.getColumnIndex(OpenableColumns.SIZE)
-                            n to (if (sIdx >= 0 && !c.isNull(sIdx)) c.getLong(sIdx) else -1L)
-                        } ?: ("model.litertlm" to -1L)
-                    }
-                val name =
-                    requireNotNull(ModelFileNames.safeImportName(rawName)) {
-                        "Pick a model file named like model${ModelFileNames.EXTENSION} (got $rawName)"
-                    }
-                _state.update { it.copy(importProgress = 0f, message = "Importing $name…") }
-                val dest =
-                    withContext(Dispatchers.IO) {
-                        val dir = modelsDir
-                        val outFile = File(dir, name)
-                        // Belt and braces: the resolved target must sit directly in the models folder.
-                        check(outFile.canonicalFile.parentFile == dir.canonicalFile) { "Unsafe file name: $rawName" }
-                        val tmp = File(dir, "$name.part")
-                        app.contentResolver.openInputStream(uri)!!.use { input ->
-                            tmp.outputStream().use { out ->
-                                val buf = ByteArray(IMPORT_BUFFER_BYTES)
-                                var copied = 0L
-                                while (true) {
-                                    val n = input.read(buf)
-                                    if (n < 0) break
-                                    out.write(buf, 0, n)
-                                    copied += n
-                                    if (size > 0) _state.update { it.copy(importProgress = copied.toFloat() / size) }
-                                }
-                            }
-                        }
-                        check(tmp.renameTo(outFile)) { "rename failed" }
-                        outFile
-                    }
+                val dest = importer.import(uri, importListener)
                 refreshModelsNow()
-                _state.update { it.copy(importProgress = null, selectedModel = dest, message = "Imported $name") }
-            } catch (t: Throwable) {
-                if (t is CancellationException) throw t
-                _state.update { it.copy(importProgress = null, message = "Import failed: ${t.message}") }
+                // Persists the choice for scheduled runs and unloads an engine still holding the old model (MODEL-01).
+                select(dest)
+                _state.update { it.copy(importProgress = null, message = "Imported ${dest.name}") }
+            } catch (e: CancellationException) {
+                _state.update { it.copy(importProgress = null) }
+                throw e
+            } catch (e: Exception) {
+                _state.update { it.copy(importProgress = null, message = "Import failed: ${e.message}") }
             }
         }
     }
+
+    private val importListener =
+        object : ModelImporter.Listener {
+            override fun started(name: String) = _state.update { it.copy(importProgress = 0f, message = "Importing $name…") }
+
+            override fun progress(fraction: Float) = _state.update { it.copy(importProgress = fraction) }
+
+            override fun checking(name: String) = _state.update { it.copy(message = "Checking $name is the official file…") }
+        }
 
     override fun loadEngine() {
         val model =
@@ -331,6 +218,7 @@ class OnDeviceModelViewModel(
                 var loaded: LiteRtLmEngine? = null
                 try {
                     val cache = withContext(Dispatchers.IO) { getApplication<Application>().cacheDir }
+                    ModelVerifier.ensureTrusted(model, settings)
                     loaded = LiteRtLmEngine.load(model, _state.value.backend, cache)
                     // If cancelled right as load returns (e.g. onCleared or unload), close cleanly instead of leaking.
                     ensureActive()
@@ -389,7 +277,6 @@ class OnDeviceModelViewModel(
     }
 
     private companion object {
-        const val IMPORT_BUFFER_BYTES = 8 * 1024 * 1024
         const val MIN_TAG_BUDGET_MIN = 1
         const val MAX_TAG_BUDGET_MIN = 120
     }

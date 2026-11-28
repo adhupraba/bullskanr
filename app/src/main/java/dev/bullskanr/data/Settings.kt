@@ -3,6 +3,9 @@ package dev.bullskanr.data
 import android.content.Context
 import dev.bullskanr.domain.RunSchedule
 import dev.bullskanr.ml.engine.BackendChoice
+import dev.bullskanr.ml.models.ModelCatalog
+import dev.bullskanr.ml.models.ModelFileNames
+import dev.bullskanr.ml.models.ModelTrust
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -11,6 +14,9 @@ import java.io.File
 import java.time.LocalDate
 import java.time.LocalTime
 import java.time.ZoneId
+
+/** Prefix of the preference that remembers a model file's passed SHA-256 check ([Settings.checkedModel]). */
+private const val CHECKED_MODEL_PREFIX = "modelChecked."
 
 /** App settings in private SharedPreferences (never leaves the device). */
 class Settings(
@@ -275,11 +281,24 @@ class Settings(
 
     fun modelFiles(): List<File> = modelsDir.listFiles { f -> f.isFile && f.name.endsWith(".litertlm") }?.sortedBy { it.name }.orEmpty()
 
-    /** Selected model, else the first E4B GPU build, else any model. */
+    /**
+     * The model runs use: the selected one, else a catalog model (recommended first). Any other file in the folder
+     * (copied over USB, say) is never picked on its own; the user selects it in the Model tab (SEC-10).
+     */
     fun resolveModel(): File? {
         val files = modelFiles()
-        return files.firstOrNull { it.name == modelFileName }
-            ?: files.firstOrNull { it.name.contains("E4B", true) && it.name.contains("gpu", true) }
-            ?: files.firstOrNull()
+        val name = ModelFileNames.autoPick(files.map { it.name }, modelFileName, ModelCatalog.all.map { it.fileName }) ?: return null
+        return files.firstOrNull { it.name == name }
+    }
+
+    /** [ModelTrust.fingerprint] of model file [name] when it last passed the SHA-256 check, or null. */
+    fun checkedModel(name: String): String? = prefs.getString(CHECKED_MODEL_PREFIX + name, null)
+
+    /** Records (or with null, forgets) that model file [name] passed the SHA-256 check as [fingerprint]. */
+    fun setCheckedModel(
+        name: String,
+        fingerprint: String?,
+    ) {
+        prefs.edit().putString(CHECKED_MODEL_PREFIX + name, fingerprint).apply()
     }
 }

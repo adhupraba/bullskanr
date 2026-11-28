@@ -11,6 +11,7 @@ import dev.bullskanr.ml.engine.HostedException
 import dev.bullskanr.ml.engine.LiteRtLmEngine
 import dev.bullskanr.ml.engine.LlmEngine
 import dev.bullskanr.ml.engine.Providers
+import dev.bullskanr.ml.models.ModelVerifier
 import dev.bullskanr.ml.tagger.BatchResult
 import dev.bullskanr.ml.tagger.BatchTagger
 import dev.bullskanr.ml.tagger.ItemTagger
@@ -112,6 +113,8 @@ private class AndroidTaggingEnvironment(
         model: File,
         backend: BackendChoice,
     ): LoadedOnDeviceEngine {
+        // A catalog-named file must be the official one before native code reads it (SEC-10).
+        ModelVerifier.ensureTrusted(model, settings)
         val engine = LiteRtLmEngine.load(model, backend, context.cacheDir)
         return LoadedOnDeviceEngine(engine) { engine.closeSuspending() }
     }

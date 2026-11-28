@@ -27,11 +27,13 @@ Open bugs and security gaps from the full review, worked in batches: [docs/REVIE
 ## On-device model
 
 Download it from the **Model** tab (Hugging Face, no account; about 3 GB, Wi-Fi only by default), or copy a
-`.litertlm` file to the phone and use **Import .litertlm file**:
+`.litertlm` file to the phone and use **Import .litertlm file**, or push it over USB:
 
 ```sh
 adb push gemma-4-E4B-it-gpu.litertlm /sdcard/Android/data/dev.bullskanr/files/models/
 ```
 
-Then tap **Rescan** on the Model tab. The GPU backend is fastest; its first load compiles kernels and is slow.
+Then tap **Rescan** on the Model tab. A file with a catalog name (like the one above) must be the official file: it
+is checked against the catalog's SHA-256 once, before its first load. Any other file is only used after you select it
+on the Model tab. The GPU backend is fastest; its first load compiles kernels and is slow.
 The Model tab also has optional benchmarks (synthetic fixtures, live headlines, a labelled gold set).
