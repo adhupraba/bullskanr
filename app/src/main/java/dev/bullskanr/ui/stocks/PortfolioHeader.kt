@@ -14,7 +14,9 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
 import dev.bullskanr.data.StockRow
 import dev.bullskanr.ui.components.Hint
+import dev.bullskanr.ui.format.formatDayLabel
 import dev.bullskanr.ui.format.formatInr
+import dev.bullskanr.ui.format.formatWholeRupees
 import dev.bullskanr.ui.theme.TabularNumbers
 import dev.bullskanr.ui.theme.signColor
 import kotlin.math.abs
@@ -40,8 +42,10 @@ internal fun PortfolioHeader(rows: List<StockRow>) {
         val cost = held.sumOf { it.holding!!.qty * it.holding.avgPrice }
         val today = held.sumOf { r -> r.price!!.prevClose?.let { (r.price.close - it) * r.holding!!.qty } ?: 0.0 }
         val gain = value - cost
+        // The day's move is from the newest close; on a weekend or holiday that is Friday's, so say so (UI-06).
+        val asOf = held.maxOf { it.price!!.date }
         Text(
-            "₹%,.0f".format(value),
+            formatWholeRupees(value),
             style = MaterialTheme.typography.displaySmall.merge(TabularNumbers),
             modifier = Modifier.padding(top = 4.dp),
         )
@@ -52,7 +56,7 @@ internal fun PortfolioHeader(rows: List<StockRow>) {
                 color = signColor(gain),
             )
             Text(
-                "%s%s today".format(if (today >= 0) "+" else "−", formatInr(abs(today))),
+                "%s%s %s".format(if (today >= 0) "+" else "−", formatInr(abs(today)), formatDayLabel(asOf)),
                 style = MaterialTheme.typography.bodyMedium.merge(TabularNumbers),
                 color = signColor(today),
             )

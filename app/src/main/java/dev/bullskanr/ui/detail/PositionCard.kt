@@ -19,7 +19,9 @@ import dev.bullskanr.data.StockRow
 import dev.bullskanr.ui.components.Hint
 import dev.bullskanr.ui.components.SectionCard
 import dev.bullskanr.ui.format.formatIsoDate
+import dev.bullskanr.ui.format.formatQty
 import dev.bullskanr.ui.format.formatRupees
+import dev.bullskanr.ui.format.formatWholeRupees
 import dev.bullskanr.ui.theme.TabularNumbers
 import dev.bullskanr.ui.theme.signColor
 import kotlin.math.abs
@@ -40,11 +42,16 @@ internal fun PositionCard(
             if (h != null) TextButton(onClick = onEdit) { Text("Edit") }
         }
         if (h == null) {
-            Hint("You don't hold ${row.stock.symbol}. Add your shares to get advice on adding, trimming or selling, including tax timing.")
+            Hint(
+                "You don't hold ${row.stock.symbol}. Add your shares to get suggestions on adding, trimming or selling, including tax timing.",
+            )
             FilledTonalButton(onClick = onEdit) { Text("Add my shares") }
             return@SectionCard
         }
-        Text("%,.0f shares at %s".format(h.qty, formatRupees(h.avgPrice)), style = MaterialTheme.typography.bodyLarge.merge(TabularNumbers))
+        Text(
+            "%s shares at %s".format(formatQty(h.qty), formatRupees(h.avgPrice)),
+            style = MaterialTheme.typography.bodyLarge.merge(TabularNumbers),
+        )
         h.buyDate?.let { d ->
             val label = remember(d) { "First bought on " + formatIsoDate(d) }
             Hint(label)
@@ -53,10 +60,10 @@ internal fun PositionCard(
             val value = h.qty * price
             val gain = (price - h.avgPrice) * h.qty
             Row(Modifier.fillMaxWidth().padding(top = 4.dp), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                Stat("Worth now", "₹%,.0f".format(value), Modifier.weight(1f))
+                Stat("Worth now", formatWholeRupees(value), Modifier.weight(1f))
                 Stat(
                     if (gain >= 0) "Gain" else "Loss",
-                    "%s₹%,.0f".format(if (gain >= 0) "+" else "−", abs(gain)),
+                    (if (gain >= 0) "+" else "−") + formatWholeRupees(abs(gain)),
                     Modifier.weight(1f),
                     sub = "%+.1f%%".format((price / h.avgPrice - 1) * 100),
                     color = signColor(gain),

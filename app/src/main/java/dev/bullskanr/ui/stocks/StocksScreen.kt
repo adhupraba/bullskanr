@@ -50,8 +50,9 @@ fun StocksScreen(
         onPauseOrDispose { }
     }
     val rows by vm.rows.collectAsStateWithLifecycle()
-    val held by vm.held.collectAsStateWithLifecycle()
-    val watch by vm.watchlist.collectAsStateWithLifecycle()
+    val lists by vm.lists.collectAsStateWithLifecycle()
+    val held = lists.held
+    val watch = lists.watch
     val hasModel by vm.hasModel.collectAsStateWithLifecycle()
     val sparks by vm.sparks.collectAsStateWithLifecycle()
     val previous by vm.previousActions.collectAsStateWithLifecycle()
@@ -81,6 +82,7 @@ fun StocksScreen(
                 StocksStatusItem(
                     statusFlow = vm.runStatus,
                     lastRunAtFlow = vm.lastRunAt,
+                    problemFlow = vm.lastRunProblem,
                     nextRunAtFlow = vm.nextRunAt,
                     canRun = rows.isNotEmpty(),
                     onRun = vm::runNow,
@@ -93,7 +95,7 @@ fun StocksScreen(
                     SectionCard {
                         Text("Start with the stocks you own or follow", style = MaterialTheme.typography.titleMedium)
                         Text(
-                            "Each analysis reads NSE filings, quarterly results, insider trades, shareholding, news and world events, then tells you whether to buy, hold or sell.",
+                            "Each analysis reads NSE filings, quarterly results, insider trades, shareholding, news and world events, then suggests whether to buy, hold or sell.",
                             style = MaterialTheme.typography.bodyMedium,
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                         )
@@ -154,7 +156,7 @@ fun StocksScreen(
             results = results,
             status = symbolStatus,
             tracked = remember(rows) { rows.mapTo(HashSet()) { it.stock.symbol } },
-            onOpen = { vm.ensureSymbols() },
+            onOpen = vm::openSearch,
             onSearch = vm::search,
             onAdd = vm::addStock,
             onDismiss = { adding = false },
@@ -166,6 +168,7 @@ fun StocksScreen(
 private fun StocksStatusItem(
     statusFlow: StateFlow<RunStatus>,
     lastRunAtFlow: StateFlow<Long?>,
+    problemFlow: StateFlow<String?>,
     nextRunAtFlow: StateFlow<Long>,
     canRun: Boolean,
     onRun: () -> Unit,
@@ -174,8 +177,9 @@ private fun StocksStatusItem(
 ) {
     val status by statusFlow.collectAsStateWithLifecycle()
     val lastRunAt by lastRunAtFlow.collectAsStateWithLifecycle()
+    val problem by problemFlow.collectAsStateWithLifecycle()
     val nextRunAt by nextRunAtFlow.collectAsStateWithLifecycle()
-    StatusStrip(status, lastRunAt, nextRunAt, canRun = canRun, onRun = onRun, onStop = onStop, modifier = modifier)
+    StatusStrip(status, lastRunAt, nextRunAt, canRun = canRun, onRun = onRun, onStop = onStop, problem = problem, modifier = modifier)
 }
 
 @Composable

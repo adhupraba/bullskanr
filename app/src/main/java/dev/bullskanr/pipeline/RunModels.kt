@@ -14,6 +14,12 @@ enum class RunMode {
 
     /** Hourly: headlines only; read breaking stories immediately and alert. */
     WATCH,
+
+    /**
+     * Right after a stock is added: its prices, filings, results, insider trades, shareholding and news, with no model
+     * and no scoring (the next full run reads and scores everything together).
+     */
+    FETCH,
 }
 
 /** A stock whose verdict changed in this run. */

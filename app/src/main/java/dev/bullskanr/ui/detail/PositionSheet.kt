@@ -15,6 +15,7 @@ import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.SelectableDates
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.rememberDatePickerState
@@ -30,7 +31,9 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
 import dev.bullskanr.data.db.HoldingEntity
+import dev.bullskanr.domain.Dates
 import dev.bullskanr.ui.format.formatIsoDate
+import java.text.DecimalFormatSymbols
 import java.time.Instant
 import java.time.LocalDate
 import java.time.ZoneOffset
@@ -44,14 +47,17 @@ internal fun PositionSheet(
     onSave: (Double?, Double?, LocalDate?) -> Unit,
 ) {
     val sheet = rememberModalBottomSheetState(skipPartiallyExpanded = true)
-    var qty by rememberSaveable { mutableStateOf(h?.qty?.let { "%.0f".format(it) }.orEmpty()) }
-    var avg by rememberSaveable { mutableStateOf(h?.avgPrice?.let { "%.2f".format(it) }.orEmpty()) }
+    // The stored values exactly, so saving after changing only the date doesn't round them (UI-04).
+    var qty by rememberSaveable { mutableStateOf(h?.qty?.let(PositionInput::prefill).orEmpty()) }
+    var avg by rememberSaveable { mutableStateOf(h?.avgPrice?.let(PositionInput::prefill).orEmpty()) }
     var date by rememberSaveable { mutableStateOf(h?.buyDate) }
     var picking by remember { mutableStateOf(false) }
     var tried by remember { mutableStateOf(false) }
-    val q = qty.trim().replace(",", "").toDoubleOrNull()
-    val a = avg.trim().replace(",", "").toDoubleOrNull()
-    val valid = q != null && q > 0 && a != null && a > 0
+    val decimal = remember { DecimalFormatSymbols.getInstance().decimalSeparator }
+    val q = PositionInput.parseAmount(qty, decimal)
+    val a = PositionInput.parseAmount(avg, decimal)
+    val today = remember { LocalDate.now(Dates.IST) }
+    val valid = q != null && q > 0 && a != null && a > 0 && !PositionInput.isFuture(date, today)
 
     val qtyError: (@Composable () -> Unit)? =
         if (tried && (q == null || q <= 0)) {
@@ -63,7 +69,7 @@ internal fun PositionSheet(
         if (tried &&
             (a == null || a <= 0)
         ) {
-            { Text("Enter your average price per share") }
+            { Text("Enter your average price per share, like 1234${decimal}50") }
         } else {
             null
         }
@@ -127,7 +133,18 @@ internal fun PositionSheet(
                     .toInstant()
                     .toEpochMilli()
             }
-        val state = rememberDatePickerState(initialSelectedDateMillis = init)
+        val todayMillis = remember { today.atStartOfDay(ZoneOffset.UTC).toInstant().toEpochMilli() }
+        // A buy date can't be in the future (the tax note would say "held -30 days").
+        val state =
+            rememberDatePickerState(
+                initialSelectedDateMillis = init,
+                selectableDates =
+                    object : SelectableDates {
+                        override fun isSelectableDate(utcTimeMillis: Long) = utcTimeMillis <= todayMillis
+
+                        override fun isSelectableYear(year: Int) = year <= today.year
+                    },
+            )
         DatePickerDialog(
             onDismissRequest = { picking = false },
             confirmButton = {

@@ -14,6 +14,7 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import dev.bullskanr.data.db.FinancialEntity
 import dev.bullskanr.domain.Dates
+import dev.bullskanr.domain.IndianNumbers
 import dev.bullskanr.ui.components.Hint
 import dev.bullskanr.ui.components.SectionCard
 import dev.bullskanr.ui.theme.TabularNumbers
@@ -66,8 +67,8 @@ internal fun buildFinancialTableUi(fin: List<FinancialEntity>): FinancialTableUi
                 }
             FinancialRowUi(
                 quarter = Dates.fiscalQuarter(end),
-                revenue = f.revenue?.let { "%,.0f".format(it / CRORE) } ?: "—",
-                profit = f.profit?.let { "%,.0f".format(it / CRORE) } ?: "—",
+                revenue = f.revenue?.let { IndianNumbers.format(it / CRORE) } ?: "—",
+                profit = f.profit?.let { IndianNumbers.format(it / CRORE) } ?: "—",
                 yoy = yoy?.let { "%+.0f%%".format(it * 100) } ?: "—",
                 yoyValue = yoy,
                 margin = margin,

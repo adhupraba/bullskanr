@@ -64,8 +64,15 @@ interface RunDao {
     @Query("SELECT * FROM runs ORDER BY startedAt DESC LIMIT :keep")
     fun observeRecent(keep: Int = KEEP_RUNS): Flow<List<RunEntity>>
 
-    @Query("SELECT startedAt FROM runs ORDER BY startedAt DESC LIMIT 1")
-    fun observeLatestStartedAt(): Flow<Long?>
+    /** When the latest full analysis that ended without an error finished, or null before the first (UI-07). */
+    @Query(
+        "SELECT COALESCE(finishedAt, startedAt) FROM runs WHERE status LIKE 'OK%' AND `trigger` LIKE '%full' ORDER BY startedAt DESC LIMIT 1",
+    )
+    fun observeLatestFullOkAt(): Flow<Long?>
+
+    /** Status of the latest full analysis ("OK · …", "FAILED: …", "CANCELLED", …), or null before the first. */
+    @Query("SELECT status FROM runs WHERE `trigger` LIKE '%full' ORDER BY startedAt DESC LIMIT 1")
+    fun observeLatestFullStatus(): Flow<String?>
 
     /**
      * Rows still "RUNNING" from before this process started ([beforeMillis]) were killed (app update, force-stop, reboot).

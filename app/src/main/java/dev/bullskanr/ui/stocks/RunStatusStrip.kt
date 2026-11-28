@@ -47,6 +47,7 @@ internal fun StatusStrip(
     onRun: () -> Unit,
     onStop: () -> Unit,
     modifier: Modifier = Modifier,
+    problem: String? = null,
 ) {
     val off = animationsOff()
     Surface(
@@ -83,6 +84,7 @@ internal fun StatusStrip(
             Row(Modifier.padding(start = 16.dp, end = 8.dp, top = 10.dp, bottom = 10.dp), verticalAlignment = Alignment.CenterVertically) {
                 Column(Modifier.weight(1f)) {
                     Text(lastRunAt?.let { "Analysed ${formatAgo(it)}" } ?: "Not analysed yet", style = MaterialTheme.typography.titleSmall)
+                    problem?.let { Text(it, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.error) }
                     Hint(if (nextRunAt > 0) "Next automatic run ${formatDateTime(nextRunAt)}" else "No automatic runs scheduled")
                 }
                 FilledTonalButton(onClick = onRun, enabled = canRun) {

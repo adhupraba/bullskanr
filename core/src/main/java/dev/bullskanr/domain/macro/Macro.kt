@@ -1,6 +1,7 @@
 package dev.bullskanr.domain.macro
 
 import dev.bullskanr.domain.Component
+import dev.bullskanr.domain.IndianNumbers
 import kotlin.math.abs
 import kotlin.math.exp
 import kotlin.math.ln
@@ -175,7 +176,7 @@ object RegimeScorer {
         }
         r.fiiNet5dCrore?.let {
             parts += clamp(it / 15_000.0) to 0.15
-            reasons += "Foreign investors net %+,.0f cr (5d)".format(it)
+            reasons += "Foreign investors net %s%s cr (5d)".format(if (it >= 0) "+" else "", IndianNumbers.format(it))
         }
         if (parts.isEmpty()) return Component(0.0, 0.0, listOf("Market data unavailable"))
         val w = parts.sumOf { it.second }

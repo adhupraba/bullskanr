@@ -30,6 +30,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.painterResource
 import androidx.core.content.ContextCompat
+import dev.bullskanr.BullSkanrApp
 import dev.bullskanr.R
 import dev.bullskanr.ui.components.LocalNavAnimatedScope
 import dev.bullskanr.ui.components.LocalSharedTransitionScope
@@ -39,6 +40,8 @@ import dev.bullskanr.ui.schedule.ScheduleScreen
 import dev.bullskanr.ui.stocks.StocksScreen
 import dev.bullskanr.ui.theme.Motion
 import dev.bullskanr.ui.theme.animationsOff
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
 import kotlin.coroutines.cancellation.CancellationException
 
 /** Bottom-bar tabs. The stock detail page opens on top of the Stocks tab. */
@@ -164,14 +167,22 @@ private data class Destination(
     val symbol: String?,
 )
 
-/** Asks for the notification permission on first launch; doesn't nag on later starts. */
+/**
+ * Asks for the notification permission once, on first launch. The answer is remembered in settings, so rotating the
+ * screen or starting the app again doesn't ask again (it can still be turned on in system settings).
+ */
 @Composable
 private fun RequestNotificationPermissionOnce() {
     val context = LocalContext.current
     val launcher = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) {}
     LaunchedEffect(Unit) {
+        val settings = BullSkanrApp.graph(context).settings
         val granted =
             ContextCompat.checkSelfPermission(context, Manifest.permission.POST_NOTIFICATIONS) == PackageManager.PERMISSION_GRANTED
-        if (!granted) launcher.launch(Manifest.permission.POST_NOTIFICATIONS)
+        val asked = withContext(Dispatchers.IO) { settings.askedNotificationPermission }
+        if (!granted && !asked) {
+            withContext(Dispatchers.IO) { settings.askedNotificationPermission = true }
+            launcher.launch(Manifest.permission.POST_NOTIFICATIONS)
+        }
     }
 }

@@ -42,6 +42,8 @@ class AnalysisPipeline(
     suspend fun run(
         mode: RunMode,
         trigger: String,
+        /** The stock a [RunMode.FETCH] run is for. */
+        symbol: String? = null,
         onModel: suspend (ActiveModel?) -> Unit = {},
         progress: suspend (String) -> Unit,
     ): RunReport {
@@ -80,6 +82,7 @@ class AnalysisPipeline(
                     RunMode.FULL -> full(progress)
                     RunMode.CATCH_UP -> catchUp(progress)
                     RunMode.WATCH -> watch(progress)
+                    RunMode.FETCH -> NewStockFetch(db, market, news, company, log).fetch(symbol, progress)
                 }
             }
         } finally {

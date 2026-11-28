@@ -58,6 +58,8 @@ class NewsFetcher(
         today: LocalDate,
         progress: suspend (String) -> Unit,
         includeFilings: Boolean,
+        /** False for a single new stock: skips the market-wide searches, which the next full run does anyway. */
+        includeMarket: Boolean = true,
     ): Fetched =
         coroutineScope {
             var newItems = 0
@@ -96,11 +98,12 @@ class NewsFetcher(
                     s.symbol to async { gate.withPermit { searchCompany(s, marketauxKey, newsDataKey) } }
                 }
             val macroSearches =
-                MacroNews.queries.map { q ->
+                (if (includeMarket) MacroNews.queries else emptyList()).map { q ->
                     async { gate.withPermit { log.attempt("Macro news '$q'") { MacroNews.search(q) }.orEmpty() } }
                 }
             val rbi =
                 async {
+                    if (!includeMarket) return@async emptyList()
                     gate.withPermit {
                         log.attempt("RBI press releases") { MacroNews.rbi().filter { MacroNews.looksMacro(it.title) } }.orEmpty()
                     }
@@ -138,8 +141,17 @@ class NewsFetcher(
                 nowCounting += r.nowCountingIds
             }
 
-            progress("Market & geopolitical news")
-            val macro = outlet.filter { MacroNews.looksMacro(it.title) } + macroSearches.awaitAll().flatten() + rbi.await()
+            progress(if (includeMarket) "Market & geopolitical news" else "Saving news")
+            val macro =
+                if (includeMarket) {
+                    outlet.filter {
+                        MacroNews.looksMacro(
+                            it.title,
+                        )
+                    } + macroSearches.awaitAll().flatten() + rbi.await()
+                } else {
+                    emptyList()
+                }
             val m =
                 store.ingest(
                     MACRO_SYMBOL,

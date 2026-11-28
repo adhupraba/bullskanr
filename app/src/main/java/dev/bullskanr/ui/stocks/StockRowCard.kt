@@ -41,6 +41,7 @@ import dev.bullskanr.ui.components.HeroKeys
 import dev.bullskanr.ui.components.Hint
 import dev.bullskanr.ui.components.heroContainer
 import dev.bullskanr.ui.components.heroText
+import dev.bullskanr.ui.format.formatQty
 import dev.bullskanr.ui.format.formatRupees
 import dev.bullskanr.ui.theme.Motion
 import dev.bullskanr.ui.theme.TabularNumbers
@@ -98,7 +99,7 @@ internal fun StockRowCard(
                 if (h != null && p != null) {
                     val pnl = (p.close / h.avgPrice - 1)
                     Row {
-                        Text("%,.0f shares".format(h.qty), style = MaterialTheme.typography.bodySmall.merge(TabularNumbers))
+                        Text("${formatQty(h.qty)} shares", style = MaterialTheme.typography.bodySmall.merge(TabularNumbers))
                         Spacer(Modifier.width(8.dp))
                         Text(
                             "%+.1f%%".format(pnl * 100),

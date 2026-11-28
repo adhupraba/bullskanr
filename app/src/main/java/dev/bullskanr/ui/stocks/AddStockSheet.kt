@@ -74,7 +74,7 @@ internal fun AddStockSheet(
                 Hint("No NSE equity matches “${q.trim()}”.")
             }
             LazyColumn(contentPadding = PaddingValues(bottom = 24.dp)) {
-                items(results, key = { it.symbol }) { s ->
+                items(if (q.trim().length < 2) emptyList() else results, key = { it.symbol }) { s ->
                     val already = s.symbol in tracked
                     Row(
                         Modifier

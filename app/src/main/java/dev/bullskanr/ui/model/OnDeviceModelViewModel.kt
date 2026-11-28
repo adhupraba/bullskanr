@@ -80,12 +80,13 @@ class OnDeviceModelViewModel(
                         .listFiles { f -> f.isFile && f.name.endsWith(".litertlm") }
                         ?.sortedBy { it.name }
                         .orEmpty()
-                Triple(dir.absolutePath, list, settings.resolveModel())
+                Triple(dir.absolutePath, list.map { it to it.length() }, settings.resolveModel())
             }
         _state.update { s ->
             s.copy(
                 modelsDir = dirPath,
-                modelFiles = files,
+                modelFiles = files.map { it.first },
+                modelSizes = files.associate { (f, size) -> f.name to size },
                 selectedModel = selected,
             )
         }

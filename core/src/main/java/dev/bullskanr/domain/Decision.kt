@@ -78,7 +78,32 @@ data class DecisionInput(
 data class Decision(
     val action: Action,
     val notes: List<String>,
+    /** The score cut-offs this decision used (hysteresis and the risk-off bar included), for the UI's score bar. */
+    val cutoffs: Cutoffs? = null,
 )
+
+/**
+ * Score cut-offs for one decision. A verdict already in place keeps its cut-off loosened by the hysteresis band,
+ * so a score hovering at a threshold doesn't flip the verdict (and send a notification) on every run.
+ */
+data class Cutoffs(
+    val buy: Double,
+    val trim: Double,
+    val sell: Double,
+) {
+    internal companion object {
+        fun of(
+            t: Thresholds,
+            buyBar: Double,
+            band: Double,
+            previous: Action?,
+        ) = Cutoffs(
+            buy = if (previous == Action.BUY || previous == Action.ADD) buyBar - band else buyBar,
+            trim = if (previous == Action.AVOID || previous == Action.TRIM || previous == Action.SELL) t.trim + band else t.trim,
+            sell = if (previous == Action.SELL) t.sell + band else t.sell,
+        )
+    }
+}
 
 object DecisionEngine {
     fun decide(
@@ -198,30 +223,7 @@ object DecisionEngine {
                 if (action == Action.SELL || action == Action.TRIM) taxNote(h, gain, input.today)?.let { notes += it }
             }
         }
-        return Decision(action, notes)
-    }
-
-    /**
-     * Score cut-offs for one decision. A verdict already in place keeps its cut-off loosened by the hysteresis band,
-     * so a score hovering at a threshold doesn't flip the verdict (and send a notification) on every run.
-     */
-    private data class Cutoffs(
-        val buy: Double,
-        val trim: Double,
-        val sell: Double,
-    ) {
-        companion object {
-            fun of(
-                t: Thresholds,
-                buyBar: Double,
-                band: Double,
-                previous: Action?,
-            ) = Cutoffs(
-                buy = if (previous == Action.BUY || previous == Action.ADD) buyBar - band else buyBar,
-                trim = if (previous == Action.AVOID || previous == Action.TRIM || previous == Action.SELL) t.trim + band else t.trim,
-                sell = if (previous == Action.SELL) t.sell + band else t.sell,
-            )
-        }
+        return Decision(action, notes, cut)
     }
 
     /** One buy date is stored per holding; shares added later have their own (SCORE-14; lots are in PORTFOLIO_PLAN). */

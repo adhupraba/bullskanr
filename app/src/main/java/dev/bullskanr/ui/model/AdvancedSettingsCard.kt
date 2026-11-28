@@ -61,17 +61,37 @@ internal fun AdvancedSettingsCard(
         }
     }
     var budget by remember(device.tagBudgetMinutes) { mutableStateOf(device.tagBudgetMinutes.toString()) }
+    // Only a value in range is saved, and an out-of-range one says so, so the field never shows a number that isn't
+    // the saved one (UI-12).
+    val typed = budget.trim().toIntOrNull()
+    val inRange = typed != null && typed in MIN_BUDGET_MIN..MAX_BUDGET_MIN
     Row(verticalAlignment = Alignment.CenterVertically) {
         Text("Reading time per scheduled run (min)", Modifier.weight(1f), style = MaterialTheme.typography.bodyMedium)
         OutlinedTextField(
             budget,
             {
                 budget = it
-                it.toIntOrNull()?.let(deviceActions::setTagBudget)
+                it
+                    .trim()
+                    .toIntOrNull()
+                    ?.takeIf { m -> m in MIN_BUDGET_MIN..MAX_BUDGET_MIN }
+                    ?.let(deviceActions::setTagBudget)
             },
             singleLine = true,
+            isError = !inRange,
             modifier = Modifier.width(90.dp),
+        )
+    }
+    if (!inRange) {
+        Text(
+            "Use $MIN_BUDGET_MIN to $MAX_BUDGET_MIN minutes; ${device.tagBudgetMinutes} is saved.",
+            style = MaterialTheme.typography.bodySmall,
+            color = MaterialTheme.colorScheme.error,
         )
     }
     Hint("Most important stories are read first. Anything left is read by the next run or while charging; nothing is skipped.")
 }
+
+/** Same range the setting is clamped to in [OnDeviceModelViewModel.setTagBudget]. */
+private const val MIN_BUDGET_MIN = 1
+private const val MAX_BUDGET_MIN = 120

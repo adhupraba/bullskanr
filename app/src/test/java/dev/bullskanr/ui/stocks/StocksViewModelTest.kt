@@ -1,7 +1,11 @@
 package dev.bullskanr.ui.stocks
 
+import dev.bullskanr.data.StockRow
+import dev.bullskanr.data.db.HoldingEntity
 import dev.bullskanr.data.db.ItemKind
 import dev.bullskanr.data.db.MACRO_SYMBOL
+import dev.bullskanr.data.db.SignalEntity
+import dev.bullskanr.data.db.StockEntity
 import dev.bullskanr.data.db.StorySummary
 import dev.bullskanr.domain.news.SourceTier
 import kotlin.test.Test
@@ -100,5 +104,53 @@ class StocksViewModelTest {
         assertEquals("valid", events.single().id)
         assertEquals("foreign investor inflows up", events.single().shocksText)
         assertTrue(events.single().lastSeen == baseTime)
+    }
+
+    private fun row(
+        symbol: String,
+        held: Boolean,
+        action: String,
+        score: Double,
+    ) = StockRow(
+        StockEntity(symbol, symbol, ""),
+        if (held) HoldingEntity(symbol, 1.0, 100.0, null) else null,
+        null,
+        SignalEntity(
+            symbol = symbol,
+            createdAt = 1,
+            action = action,
+            outlook = "NEUTRAL",
+            score = score,
+            confidence = 0.5,
+            fundScore = 0.0,
+            newsScore = 0.0,
+            insiderScore = 0.0,
+            ownershipScore = 0.0,
+            reasonsJson = "{}",
+            price = null,
+        ),
+    )
+
+    @Test fun `UI-01 holdings and watchlist come from one emission and never share a stock`() {
+        val rows =
+            listOf(row("A", true, "HOLD", 0.1), row("B", false, "BUY", 0.5), row("C", true, "SELL", -0.6), row("D", false, "WATCH", 0.0))
+        val lists = StocksViewModel.split(rows)
+        assertEquals(listOf("C", "A"), lists.held.map { it.stock.symbol }) // most urgent first
+        assertEquals(listOf("B", "D"), lists.watch.map { it.stock.symbol })
+        assertTrue(
+            lists.held
+                .map { it.stock.symbol }
+                .intersect(lists.watch.map { it.stock.symbol }.toSet())
+                .isEmpty(),
+        )
+    }
+
+    @Test fun `UI-07 a failed or stopped run is called out, a finished one is not`() {
+        assertEquals(null, StocksViewModel.runProblem("OK · 7 stocks · 13 new stories"))
+        assertEquals(null, StocksViewModel.runProblem("RUNNING"))
+        assertEquals(null, StocksViewModel.runProblem(null))
+        assertTrue(StocksViewModel.runProblem("FAILED: no network")!!.contains("failed"))
+        assertTrue(StocksViewModel.runProblem("CANCELLED")!!.contains("stopped"))
+        assertTrue(StocksViewModel.runProblem("Interrupted (the app was updated or closed)")!!.contains("didn't finish"))
     }
 }

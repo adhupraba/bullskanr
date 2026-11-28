@@ -22,7 +22,7 @@ internal fun clamp(
 
 internal fun crore(rupees: Double) = rupees / 1e7
 
-internal fun fmtCr(rupees: Double): String = "₹%,.0f cr".format(crore(rupees))
+internal fun fmtCr(rupees: Double): String = "₹" + IndianNumbers.format(crore(rupees)) + " cr"
 
 private fun pct(x: Double) = "%+.1f%%".format(x * 100)
 

@@ -55,6 +55,9 @@ data class OwnershipUi(
     val recentTrades: List<InsiderTradeUi> = emptyList(),
 )
 
+/** Matches OwnershipScorer: a pledge figure older than this, measured from the latest row, is stale. */
+private const val PLEDGE_MAX_LAG_DAYS = 100L
+
 internal fun buildOwnershipUi(
     own: List<OwnershipEntity>,
     insider: List<InsiderTradeEntity>,
@@ -95,7 +98,14 @@ internal fun buildOwnershipUi(
         promoterPctText = pct?.let { "%.2f%%".format(it) }.orEmpty(),
         delta = delta,
         deltaText = deltaText,
-        pledgedPct = own.firstNotNullOfOrNull { it.pledgedPctOfPromoter },
+        // Same rule as the score: an old pledge figure is stale once newer quarters exist.
+        pledgedPct =
+            own
+                .firstOrNull { it.pledgedPctOfPromoter != null }
+                ?.takeIf { p ->
+                    latest != null &&
+                        !LocalDate.parse(p.date).isBefore(LocalDate.parse(latest.date).minusDays(PLEDGE_MAX_LAG_DAYS))
+                }?.pledgedPctOfPromoter,
         recentTrades = recent,
     )
 }
@@ -103,6 +113,7 @@ internal fun buildOwnershipUi(
 @Composable
 internal fun OwnershipCard(
     ui: OwnershipUi,
+    analysed: Boolean,
     modifier: Modifier = Modifier,
 ) = SectionCard(modifier = modifier, title = "Ownership") {
     when {
@@ -140,7 +151,16 @@ internal fun OwnershipCard(
     }
     HorizontalDivider(Modifier.padding(vertical = 6.dp))
     Text("Insider trades", style = MaterialTheme.typography.titleSmall)
-    if (ui.recentTrades.isEmpty()) Hint("No buying or selling by promoters, directors or their relatives in the last 12 months.")
+    if (ui.recentTrades.isEmpty()) {
+        // Before the first analysis nothing was fetched, so "no trades" would be a claim the app can't make (UI-13).
+        Hint(
+            if (analysed) {
+                "No buying or selling by promoters, directors or their relatives in the last 12 months."
+            } else {
+                "Insider trades appear after the first analysis."
+            },
+        )
+    }
     ui.recentTrades.forEach { t ->
         Row(Modifier.fillMaxWidth().padding(vertical = 2.dp), verticalAlignment = Alignment.CenterVertically) {
             Column(Modifier.weight(1f)) {

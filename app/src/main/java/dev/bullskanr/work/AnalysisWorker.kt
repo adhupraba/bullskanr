@@ -43,13 +43,15 @@ class AnalysisWorker(
         }
         return try {
             val report =
-                pipeline.run(mode, trigger, onModel = {
+                pipeline.run(mode, trigger, symbol = inputData.getString(KEY_SYMBOL), onModel = {
                     model = it
                     publish()
                 }) { msg ->
                     step = msg
                     publish()
                 }
+            // A new stock's fetch waits for the run that holds the lock, then goes; it has no result to announce.
+            if (mode == RunMode.FETCH) return if (report.skipped) Result.retry() else Result.success()
             if (!report.skipped) Notifier.result(applicationContext, report)
             Result.success()
         } catch (e: Exception) {
@@ -57,5 +59,10 @@ class AnalysisWorker(
             if (mode == RunMode.FULL) Notifier.failure(applicationContext, e.message ?: e.toString())
             if (mode == RunMode.FULL) Result.failure() else Result.success()
         }
+    }
+
+    companion object {
+        /** Input key: the stock a [RunMode.FETCH] job is for. */
+        const val KEY_SYMBOL = "symbol"
     }
 }

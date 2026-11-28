@@ -156,4 +156,11 @@ class DecisionRulesTest {
         val longTerm = DecisionEngine.taxNote(Holding(1.0, 100.0, LocalDate.of(2024, 1, 1)), 0.2, today)!!
         assertTrue(longTerm.startsWith("Long-term") && "first buy date" in longTerm, longTerm)
     }
+
+    @Test fun `UI-08 a decision reports the cut-offs it used`() {
+        val kept = decide(t.buy - band / 2, previous = Action.BUY)
+        assertEquals(Action.BUY, kept.action)
+        assertEquals(t.buy - band, kept.cutoffs!!.buy, 1e-9)
+        assertEquals(t.buy, decide(t.buy + 0.1).cutoffs!!.buy, 1e-9)
+    }
 }

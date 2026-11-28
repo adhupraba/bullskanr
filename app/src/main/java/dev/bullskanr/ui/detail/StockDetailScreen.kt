@@ -144,7 +144,7 @@ fun StockDetailScreen(
                         )
                     }
                     item(key = "results") { ResultsCard(financialTable) }
-                    item(key = "ownership") { OwnershipCard(ownershipUi) }
+                    item(key = "ownership") { OwnershipCard(ownershipUi, analysed = row.signal != null) }
                     item(key = "settings") {
                         StockSettingsCard(
                             stock = row.stock,

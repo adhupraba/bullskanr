@@ -26,6 +26,8 @@ sealed interface EngineStatus {
 data class OnDeviceState(
     val modelsDir: String = "",
     val modelFiles: List<File> = emptyList(),
+    /** Size of each model file by name, read off the main thread with the list (UI-14). */
+    val modelSizes: Map<String, Long> = emptyMap(),
     val selectedModel: File? = null,
     val backend: BackendChoice = BackendChoice.GPU,
     val tagBudgetMinutes: Int = 12,

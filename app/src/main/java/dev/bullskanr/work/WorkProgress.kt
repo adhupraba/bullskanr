@@ -13,6 +13,9 @@ const val CATCHUP_WORK = "catchup"
 /** Unique name of the hourly breaking-news check. */
 const val WATCH_WORK = "watch"
 
+/** Unique-work prefix of a just-added stock's fetch ([RunScheduler.fetchStock]); one per symbol. */
+const val FETCH_WORK = "fetch"
+
 /** Progress keys a running [AnalysisWorker] publishes for the UI. */
 const val KEY_PROGRESS = "progress"
 

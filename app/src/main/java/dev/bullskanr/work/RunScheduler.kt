@@ -92,6 +92,27 @@ object RunScheduler {
     }
 
     /**
+     * Fetches a just-added stock's data in the background (prices, filings, results, insider trades, news) as soon as
+     * there is a network, without the model. Waits behind a run that is in progress.
+     */
+    fun fetchStock(
+        context: Context,
+        symbol: String,
+    ) {
+        val req =
+            OneTimeWorkRequestBuilder<AnalysisWorker>()
+                .setExpedited(OutOfQuotaPolicy.RUN_AS_NON_EXPEDITED_WORK_REQUEST)
+                .setConstraints(Constraints.Builder().setRequiredNetworkType(NetworkType.CONNECTED).build())
+                .setInputData(workDataOf("trigger" to "added", "mode" to RunMode.FETCH.name, AnalysisWorker.KEY_SYMBOL to symbol))
+                .addTag(FETCH_WORK)
+                .build()
+        WorkManager.getInstance(context).enqueueUniqueWork(fetchWorkName(symbol), ExistingWorkPolicy.KEEP, req)
+    }
+
+    /** One fetch per stock: adding the same stock twice while its fetch waits doesn't queue a second one. */
+    internal fun fetchWorkName(symbol: String) = "$FETCH_WORK-$symbol"
+
+    /**
      * Background jobs:
      * - catch-up: reads the whole news backlog and extends price history while charging + idle (every 6 h at most);
      * - watch: hourly headline check that reads only breaking stories and alerts on holdings.

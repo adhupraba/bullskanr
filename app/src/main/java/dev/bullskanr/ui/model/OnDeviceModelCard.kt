@@ -45,7 +45,7 @@ internal fun ModelCard(
     run {
         Hint("Download once from Hugging Face (free, no account). It stays on this phone and is verified before use.")
 
-        val installedSizes = remember(s.modelFiles) { s.modelFiles.associate { it.name to it.length() } }
+        val installedSizes = s.modelSizes
         val importedFiles = remember(s.modelFiles) { s.modelFiles.filter { f -> ModelCatalog.all.none { it.fileName == f.name } } }
 
         ModelCatalog.all.forEach { spec ->
@@ -57,7 +57,7 @@ internal fun ModelCard(
             FilterChip(
                 selected = f == s.selectedModel,
                 onClick = { actions.select(f) },
-                label = { Text("${f.name} (${f.length() / (1 shl 20)} MB) · imported") },
+                label = { Text("${f.name} (${(installedSizes[f.name] ?: 0L) / (1 shl 20)} MB) · imported") },
             )
         }
         ToggleRow("Download over Wi-Fi only", wifiOnly) { wifiOnly = it }

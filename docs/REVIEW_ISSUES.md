@@ -100,37 +100,39 @@ that many reviewers.
 - [x] SEC-10 Model files auto-loaded from external storage without re-checking (Minor) (17e14e0; folder kept so `adb push` still works; unknown files never auto-picked; catalog-named files hash-checked once before first load, remembered by size + mtime)
 
 ### Batch 6: scoring and decision logic (bump scoring config version)
-- [x] SCORE-01 Swing stocks can get Sell/Avoid from market-wide data alone (Important) (uncommitted; confidence from stock-specific evidence only, over stock-specific weights; macro/regime still shape the score)
-- [x] SCORE-02 Ownership change measured against the oldest row ever; pledge fallback (Important, ×2) (uncommitted; compared with ~2 years back (≤27 months), not year on year: the backtest showed YoY loses the signal; pledge only if within ~a quarter of the latest row)
-- [x] SCORE-03 Story clustering merges distinct news; results swallowed (Important) (uncommitted; stop words checked after stemming too, one stemmer, forecasts never merge with results, a read story is re-read when an item naming the event joins it)
-- [x] SCORE-04 Latest article date (`lastSeen`) used as the publish date (Important) (uncommitted; `firstSeen` for news and market forces; after-15:30 events measured from that day's close)
-- [x] SCORE-05 Confidence gate has no hysteresis; moves with the unread-news ratio (Important) (uncommitted; `confidenceHysteresis` 0.05 keeps the same verdict only; coverage stays in confidence)
-- [x] SCORE-06 Results marked stale before the next ones are due (Important) (uncommitted; fresh until next results due (45/60 days) + 5)
-- [x] SCORE-07 Concentration Trim ignores the confidence gate and hysteresis (Important) (uncommitted)
-- [x] SCORE-08 Insider filter counts non-market transactions (Important) (uncommitted; Market Purchase/Sale plus NSE's unspecified modes ("Others", "-"), which the backtest shows are market trades)
-- [x] SCORE-09 Company-name matching false positives and misses (Important) (uncommitted; leading "The", longer known/tracked names, commodity-only names need ticker or full name (search uses the ticker), search results run through the matcher)
-- [x] SCORE-10 Breaking-news words match as prefixes (Minor) (uncommitted; also "ban" in reading priority)
-- [x] SCORE-11 Industry → sector mapping matches substrings (Minor) (uncommitted; city gas → POWER_UTIL)
-- [x] SCORE-12 Holding without a price counts as zero portfolio value (Minor) (uncommitted; falls back to the buy price)
-- [x] SCORE-13 Regime inputs not checked for age (Minor) (uncommitted; `RegimeHistory`: only inputs from the last 7 days)
-- [x] SCORE-14 Tax note uses one buy date for the whole position (Minor) (uncommitted; caveat until lots exist)
-- [x] SCORE-15 Tests don't pin the behaviours above (Minor) (uncommitted; config v4-review-fixes, snapshot regenerated, backtest in docs/backtest/FINDINGS.md)
+- [x] SCORE-01 Swing stocks can get Sell/Avoid from market-wide data alone (Important) (d7babb3; confidence from stock-specific evidence only, over stock-specific weights; macro/regime still shape the score)
+- [x] SCORE-02 Ownership change measured against the oldest row ever; pledge fallback (Important, ×2) (d7babb3; compared with ~2 years back (≤27 months), not year on year: the backtest showed YoY loses the signal; pledge only if within ~a quarter of the latest row)
+- [x] SCORE-03 Story clustering merges distinct news; results swallowed (Important) (d7babb3; stop words checked after stemming too, one stemmer, forecasts never merge with results, a read story is re-read when an item naming the event joins it)
+- [x] SCORE-04 Latest article date (`lastSeen`) used as the publish date (Important) (d7babb3; `firstSeen` for news and market forces; after-15:30 events measured from that day's close)
+- [x] SCORE-05 Confidence gate has no hysteresis; moves with the unread-news ratio (Important) (d7babb3; `confidenceHysteresis` 0.05 keeps the same verdict only; coverage stays in confidence)
+- [x] SCORE-06 Results marked stale before the next ones are due (Important) (d7babb3; fresh until next results due (45/60 days) + 5)
+- [x] SCORE-07 Concentration Trim ignores the confidence gate and hysteresis (Important) (d7babb3)
+- [x] SCORE-08 Insider filter counts non-market transactions (Important) (d7babb3; Market Purchase/Sale plus NSE's unspecified modes ("Others", "-"), which the backtest shows are market trades)
+- [x] SCORE-09 Company-name matching false positives and misses (Important) (d7babb3; leading "The", longer known/tracked names, commodity-only names need ticker or full name (search uses the ticker), search results run through the matcher)
+- [x] SCORE-10 Breaking-news words match as prefixes (Minor) (d7babb3; also "ban" in reading priority)
+- [x] SCORE-11 Industry → sector mapping matches substrings (Minor) (d7babb3; city gas → POWER_UTIL)
+- [x] SCORE-12 Holding without a price counts as zero portfolio value (Minor) (d7babb3; falls back to the buy price)
+- [x] SCORE-13 Regime inputs not checked for age (Minor) (d7babb3; `RegimeHistory`: only inputs from the last 7 days)
+- [x] SCORE-14 Tax note uses one buy date for the whole position (Minor) (d7babb3; caveat until lots exist)
+- [x] SCORE-15 Tests don't pin the behaviours above (Minor) (d7babb3; config v4-review-fixes, snapshot regenerated, backtest in docs/backtest/FINDINGS.md)
 
 ### Batch 7: UI
-- [ ] UI-01 Possible crash: duplicate LazyColumn keys on the Stocks tab (Important)
-- [ ] UI-02 Price chart touch stops working after a range switch (Important)
-- [ ] UI-03 Add-stock sheet shows stale search results (Minor)
-- [ ] UI-04 Position entry: future dates, rounding on re-save, decimal-comma locale (Minor)
-- [ ] UI-05 Numbers use Western grouping, not Indian; lakh/crore rounding (Minor)
-- [ ] UI-06 Old prices labelled "today" (Minor)
-- [ ] UI-07 "Analysed 2m ago" after a failed run (Minor)
-- [ ] UI-08 Score bar doesn't match the verdict's real cut-offs (Minor)
-- [ ] UI-09 Wording says "advice", against the "suggestions" rule (Minor)
-- [ ] UI-11 Notification permission asked repeatedly (Minor)
-- [ ] UI-12 Reading-time field shows a different value from the saved one (Minor)
-- [ ] UI-13 Insider-trades text claims no trades before any fetch (Minor)
-- [ ] UI-14 Disk access during composition (Minor)
-- [ ] MISC-01 Files over the ~300-line limit (Minor)
+- [x] UI-01 Possible crash: duplicate LazyColumn keys on the Stocks tab (Important) (uncommitted; one `StateFlow<StockLists>` built by `split()`)
+- [x] UI-02 Price chart touch stops working after a range switch (Important) (uncommitted; `rememberUpdatedState(onSelect)` in the gestures, nearest-day rounding)
+- [x] UI-03 Add-stock sheet shows stale search results (Minor) (uncommitted; results cleared on open, the last query re-run once symbols load)
+- [x] UI-04 Position entry: future dates, rounding on re-save, decimal-comma locale (Minor) (uncommitted; `PositionInput`: exact prefill, locale-aware parse (a decimal comma on a "." phone is refused), no future dates)
+- [x] UI-05 Numbers use Western grouping, not Indian; lakh/crore rounding (Minor) (uncommitted; `IndianNumbers` in core, used by app formatters and score reasons)
+- [x] UI-06 Old prices labelled "today" (Minor) (uncommitted; `formatDayLabel` in the portfolio header and the Market card title)
+- [x] UI-07 "Analysed 2m ago" after a failed run (Minor) (uncommitted; latest successful full run, plus a line when the last one failed or was stopped)
+- [x] UI-08 Score bar doesn't match the verdict's real cut-offs (Minor) (uncommitted; cut-offs stored in the signal's reasons JSON (no schema change), Sell line for holdings; older signals fall back to the profile)
+- [x] UI-09 Wording says "advice", against the "suggestions" rule (Minor) (uncommitted)
+- [x] UI-11 Notification permission asked repeatedly (Minor) (uncommitted; asked once, remembered in settings)
+- [x] UI-12 Reading-time field shows a different value from the saved one (Minor) (uncommitted; only 1–120 saved, out-of-range shows what is saved)
+- [x] UI-13 Insider-trades text claims no trades before any fetch (Minor) (uncommitted; "appear after the first analysis" until the stock has a verdict; pledge shown only when current, like the score)
+- [x] UI-14 Disk access during composition (Minor) (uncommitted; model file sizes read with the list on IO)
+- [x] MISC-01 Files over the ~300-line limit (Minor) (uncommitted; split TaggingService (555 → 315: `HostedBatchReader`, `TaggingEnvironment`), GoldEval (516 → 288: `GoldSet`, `GoldMetrics`), VerdictCard (`VerdictUi`), HostedEngineTest (`HostedModelsTest`); earlier batches split OnDeviceModelViewModel and Scoring. Left: tools History/Backtest (batch 8 touches them) and SignalEngineTest (its fixtures are shared))
+
+- [x] UI-15 A newly added stock shows no price or chart until the next analysis (Minor; added 28 Nov 2026 at the user's request) (uncommitted; price taken from stored closes on add and as a fallback on the stock page; a `FETCH` run fetches that stock's prices, filings, results, insider trades, shareholding and news without the model)
 
 ### Batch 8: laptop tools and evaluation
 - [ ] TOOLS-01 Tuner: training overlaps the test period; shipped weights never tested out of sample (Important)
@@ -1060,6 +1062,20 @@ the backtest (`docs/backtest/`) after the batch.
 - **Severity / confidence:** Minor · Verified.
 - **Where:** `app/src/main/java/dev/bullskanr/ui/model/OnDeviceModelCard.kt:48,60` (`File.length()` on the main thread while composing).
 - **Fix:** compute file sizes in the ViewModel off the main thread (AGENTS.md: never block the main thread).
+
+### UI-15 · A newly added stock shows no price or chart until the next analysis
+- **Severity / confidence:** Minor · Verified (found while answering the user, 28 Nov 2026).
+- **Where:** `app/src/main/java/dev/bullskanr/ui/detail/PriceHero.kt` (hid price and chart while the latest-price row was missing);
+  `app/src/main/java/dev/bullskanr/ui/stocks/StocksViewModel.kt` (`addStock` only saved the row).
+- **Problem:** prices need no model, and every stored day holds every NSE stock's close, so a new stock usually has its
+  history already, but its page waited for the next run to write a latest-price row, and its filings, results,
+  insider trades, shareholding and news waited for the next full run.
+- **Fix:** on add, write the latest price from stored closes (`MarketData.seedLatest`, no network); the stock page falls
+  back to the newest stored close; a `FETCH` run (`NewStockFetch`, unique per symbol, needs a network, waits behind a
+  running analysis) fetches up to 40 days of prices plus that stock's own data, without the model. The next full run
+  reads its news and scores it.
+- **Verify:** `LatestPriceTest`; on the phone: add a stock, see its price and chart at once and its results and news a
+  minute or two later; Schedule → Recent runs shows an "added · fetch" run.
 
 ### MISC-01 · Files over the ~300-line limit
 - **Severity / confidence:** Minor · Verified (line counts at `d78fe0c`; AGENTS.md "files under ~300 lines").

@@ -56,6 +56,7 @@ object Notifier {
                 RunMode.FULL -> "Analysing your stocks"
                 RunMode.CATCH_UP -> "Reading news backlog (charging)"
                 RunMode.WATCH -> "Checking breaking news"
+                RunMode.FETCH -> "Fetching a new stock's data"
             },
         ).setContentText(text)
         // Shown in the notification header, so the model reading news is visible without opening the app.

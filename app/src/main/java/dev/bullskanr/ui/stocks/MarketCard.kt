@@ -23,9 +23,11 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import dev.bullskanr.domain.IndianNumbers
 import dev.bullskanr.ui.components.Hint
 import dev.bullskanr.ui.components.SectionCard
 import dev.bullskanr.ui.format.formatAgo
+import dev.bullskanr.ui.format.formatDayLabel
 import dev.bullskanr.ui.theme.Dimens
 import dev.bullskanr.ui.theme.Motion
 import dev.bullskanr.ui.theme.TabularNumbers
@@ -45,7 +47,9 @@ internal fun MarketCard(
     val macro = market.events
     var expanded by rememberSaveable { mutableStateOf(false) }
     val regime = market.regimeScore
-    SectionCard(title = "Market today", modifier = modifier.padding(top = 8.dp)) {
+    // Named by the date of the latest close: on a weekend that is Friday's market, not today's (UI-06).
+    val asOf = nifty.firstOrNull()?.date?.let(::formatDayLabel)
+    SectionCard(title = if (asOf == null) "Market" else "Market $asOf", modifier = modifier.padding(top = 8.dp)) {
         if (nifty.isEmpty() && vix == null) {
             Hint("Appears after the first analysis.")
             return@SectionCard
@@ -55,7 +59,7 @@ internal fun MarketCard(
                 val chg = nifty.getOrNull(1)?.let { n.close / it.close - 1 }
                 MarketStat(
                     "Nifty 50",
-                    "%,.0f".format(n.close),
+                    IndianNumbers.format(n.close),
                     chg?.let { "%+.2f%%".format(it * 100) },
                     signColor(chg),
                     Modifier.weight(1f),

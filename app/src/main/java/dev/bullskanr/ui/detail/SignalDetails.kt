@@ -16,6 +16,8 @@ internal data class SignalDetails(
     val notes: List<String>,
     val contributions: Map<String, Double>?,
     val evidence: Map<String, Double>?,
+    /** "buy", "trim", "sell" cut-offs the verdict used; null for verdicts stored before they were saved. */
+    val cuts: Map<String, Double>? = null,
 )
 
 internal fun parseDetails(json: String): SignalDetails =
@@ -26,5 +28,5 @@ internal fun parseDetails(json: String): SignalDetails =
 
         fun map(k: String) =
             (o[k] as? JsonObject)?.mapNotNull { (key, v) -> (v as? JsonPrimitive)?.doubleOrNull?.let { key to it } }?.toMap()
-        SignalDetails(componentOrder.associateWith(::list), list("notes"), map("contrib"), map("evidence"))
+        SignalDetails(componentOrder.associateWith(::list), list("notes"), map("contrib"), map("evidence"), map("cuts"))
     }.getOrDefault(SignalDetails(emptyMap(), emptyList(), null, null))

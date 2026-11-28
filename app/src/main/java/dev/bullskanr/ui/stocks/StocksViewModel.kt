@@ -15,6 +15,8 @@ import dev.bullskanr.data.db.countsInAnalysis
 import dev.bullskanr.data.observeStockRows
 import dev.bullskanr.data.sources.nse.NseClient
 import dev.bullskanr.domain.Action
+import dev.bullskanr.domain.Dates
+import dev.bullskanr.pipeline.MarketData
 import dev.bullskanr.pipeline.RunMode
 import dev.bullskanr.pipeline.ScoringService
 import dev.bullskanr.work.CATCHUP_WORK
@@ -40,6 +42,7 @@ import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import java.time.LocalDate
+import kotlin.math.abs
 
 /** Pre-parsed world event ready for [MarketCard] without JSON work during composition. */
 data class MacroEventUi(
@@ -47,6 +50,12 @@ data class MacroEventUi(
     val title: String,
     val shocksText: String,
     val lastSeen: Long,
+)
+
+/** The two stock lists of the Stocks tab, always from the same rows. */
+data class StockLists(
+    val held: List<StockRow> = emptyList(),
+    val watch: List<StockRow> = emptyList(),
 )
 
 /** Market context shown under the stock list. */
@@ -67,6 +76,7 @@ class StocksViewModel(
     private val graph = BullSkanrApp.graph(app)
     private val db = graph.db
     private val settings = graph.settings
+    private val marketData by lazy { MarketData(db, settings, NseClient()) }
 
     private val todayFlow = MutableStateFlow(LocalDate.now())
 
@@ -78,33 +88,32 @@ class StocksViewModel(
 
     val rows: StateFlow<List<StockRow>> = db.observeStockRows().stateIn(viewModelScope, WHILE_SUBSCRIBED, emptyList())
 
-    /** Holdings, most urgent verdict first (sell before trim before add before hold), then by score strength. */
-    val held: StateFlow<List<StockRow>> =
+    /**
+     * Holdings and watchlist from one emission, so a stock never sits in both lists for a frame after a holding is
+     * added or removed (the shared LazyColumn would crash on the duplicate key; UI-01).
+     */
+    val lists: StateFlow<StockLists> =
         rows
-            .map { all ->
-                all.filter { it.holding != null }.sortedWith(
-                    byUrgency(HELD_URGENCY).thenByDescending {
-                        kotlin.math.abs(it.signal?.score ?: 0.0)
-                    },
-                )
-            }.flowOn(Dispatchers.Default)
-            .stateIn(viewModelScope, WHILE_SUBSCRIBED, emptyList())
-
-    /** Watchlist, buys first, then avoid, then watch; best score first within each. */
-    val watchlist: StateFlow<List<StockRow>> =
-        rows
-            .map { all ->
-                all.filter { it.holding == null }.sortedWith(byUrgency(WATCH_URGENCY).thenByDescending { it.signal?.score ?: -9.0 })
-            }.flowOn(Dispatchers.Default)
-            .stateIn(viewModelScope, WHILE_SUBSCRIBED, emptyList())
+            .map(::split)
+            .flowOn(Dispatchers.Default)
+            .stateIn(viewModelScope, WHILE_SUBSCRIBED, StockLists())
 
     val runStatus: StateFlow<RunStatus> =
         WorkManager.getInstance(app).observeRunStatus().stateIn(viewModelScope, WHILE_SUBSCRIBED, RunStatus.Idle)
 
+    /** When the latest full analysis finished without an error (a failed or stopped run doesn't count; UI-07). */
     val lastRunAt: StateFlow<Long?> =
         db
             .runs()
-            .observeLatestStartedAt()
+            .observeLatestFullOkAt()
+            .stateIn(viewModelScope, WHILE_SUBSCRIBED, null)
+
+    /** Why the latest full analysis didn't finish ("The last analysis failed"), or null when it did. */
+    val lastRunProblem: StateFlow<String?> =
+        db
+            .runs()
+            .observeLatestFullStatus()
+            .map(::runProblem)
             .stateIn(viewModelScope, WHILE_SUBSCRIBED, null)
 
     val nextRunAt: StateFlow<Long> =
@@ -194,6 +203,15 @@ class StocksViewModel(
     private val _symbolStatus = MutableStateFlow<String?>(null)
     val symbolStatus: StateFlow<String?> = _symbolStatus.asStateFlow()
     private var searchJob: Job? = null
+    private var lastQuery = ""
+
+    /** The add-stock sheet opened: start from an empty search, and make sure the symbol list is there (UI-03). */
+    fun openSearch() {
+        searchJob?.cancel()
+        lastQuery = ""
+        _searchResults.value = emptyList()
+        ensureSymbols()
+    }
 
     /** Downloads the NSE symbol list when missing or older than a week. */
     fun ensureSymbols(force: Boolean = false) =
@@ -206,6 +224,8 @@ class StocksViewModel(
                     db.symbols().upsertAll(list.map { SymbolEntity(it.symbol, it.name, it.isin, it.series) })
                     settings.symbolsLoadedAt = System.currentTimeMillis()
                     _symbolStatus.value = null
+                    // What was typed while the list downloaded found nothing; search it again now.
+                    if (lastQuery.isNotEmpty()) search(lastQuery)
                 }.onFailure { _symbolStatus.value = "Could not load symbol list: ${it.message}" }
         }
 
@@ -213,6 +233,7 @@ class StocksViewModel(
     fun search(query: String) {
         searchJob?.cancel()
         val q = query.trim()
+        lastQuery = q
         if (q.length < MIN_QUERY_LEN) {
             _searchResults.value = emptyList()
             return
@@ -224,7 +245,16 @@ class StocksViewModel(
             }
     }
 
-    fun addStock(symbol: SymbolEntity) = viewModelScope.launch { db.stocks().upsert(StockEntity(symbol.symbol, symbol.name, symbol.isin)) }
+    /**
+     * Adds the stock, shows its price and chart at once from stored daily closes (no network, no model), and fetches
+     * its own data in the background (prices, filings, results, insider trades, news) without waiting for a run.
+     */
+    fun addStock(symbol: SymbolEntity) =
+        viewModelScope.launch {
+            db.stocks().upsert(StockEntity(symbol.symbol, symbol.name, symbol.isin))
+            withContext(Dispatchers.IO) { marketData.seedLatest(listOf(symbol.symbol), LocalDate.now(Dates.IST)) }
+            RunScheduler.fetchStock(getApplication(), symbol.symbol)
+        }
 
     // ── runs ──
 
@@ -237,6 +267,7 @@ class StocksViewModel(
             RunMode.FULL -> RunScheduler.cancel(getApplication())
             RunMode.CATCH_UP -> RunScheduler.stopBackground(getApplication(), CATCHUP_WORK)
             RunMode.WATCH -> RunScheduler.stopBackground(getApplication(), WATCH_WORK)
+            RunMode.FETCH -> Unit // a new stock's short fetch isn't shown as a run
         }
         if (status.mode != RunMode.FULL && status.hasQueuedFull) {
             RunScheduler.cancel(getApplication())
@@ -244,6 +275,24 @@ class StocksViewModel(
     }
 
     internal companion object {
+        /** Holdings, most urgent verdict first (sell, trim, add, hold) then by score strength; watchlist buys first. */
+        internal fun split(all: List<StockRow>): StockLists {
+            val (held, watch) = all.partition { it.holding != null }
+            return StockLists(
+                held = held.sortedWith(byUrgency(HELD_URGENCY).thenByDescending { abs(it.signal?.score ?: 0.0) }),
+                watch = watch.sortedWith(byUrgency(WATCH_URGENCY).thenByDescending { it.signal?.score ?: -9.0 }),
+            )
+        }
+
+        /** A short line when the latest full run didn't finish; null when it did, is running, or none ran yet. */
+        internal fun runProblem(status: String?): String? =
+            when {
+                status == null || status.startsWith("OK") || status == "RUNNING" -> null
+                status.startsWith("CANCELLED") -> "The last analysis was stopped before it finished"
+                status.startsWith("FAILED") -> "The last analysis failed; see Schedule → Recent runs"
+                else -> "The last analysis didn't finish (the app was closed or updated)"
+            }
+
         private val WHILE_SUBSCRIBED = SharingStarted.WhileSubscribed(5_000)
         private const val DAY_MS = 86_400_000L
         private const val SPARK_DAYS = 35L

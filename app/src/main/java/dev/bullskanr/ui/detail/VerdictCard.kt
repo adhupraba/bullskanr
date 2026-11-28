@@ -33,16 +33,8 @@ import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
-import dev.bullskanr.data.StockRow
-import dev.bullskanr.data.db.SignalEntity
-import dev.bullskanr.domain.Action
-import dev.bullskanr.domain.engine.Horizon
-import dev.bullskanr.domain.engine.ScoringConfig
 import dev.bullskanr.ui.components.Hint
-import dev.bullskanr.ui.format.actionSentence
-import dev.bullskanr.ui.format.componentLabel
 import dev.bullskanr.ui.format.formatAgo
-import dev.bullskanr.ui.format.formatDate
 import dev.bullskanr.ui.theme.TabularNumbers
 import dev.bullskanr.ui.theme.gainColor
 import dev.bullskanr.ui.theme.lossColor
@@ -52,94 +44,6 @@ import dev.bullskanr.ui.theme.verdictColor
 import kotlin.math.abs
 
 // ───────────────────────── verdict ─────────────────────────
-
-/** Pre-computed driver bar row for [VerdictCard]. */
-data class DriverUi(
-    val key: String,
-    val label: String,
-    val value: Double,
-    val scale: Double,
-    val hasData: Boolean,
-    val reasons: List<String>,
-)
-
-/** Pre-parsed verdict card model computed off the main thread in [StockDetailViewModel]. */
-data class VerdictUi(
-    val signalId: Long,
-    val action: String,
-    val label: String,
-    val sentence: String,
-    val outlook: String,
-    val confidencePct: String,
-    val newsCoveragePct: String?,
-    val why: List<String>,
-    val score: Double,
-    val thresholds: Pair<Double, Double>,
-    val drivers: List<DriverUi>,
-    val notes: List<String>,
-    val createdAt: Long,
-    val previousLabel: String?,
-    val sinceDate: String,
-)
-
-internal fun buildVerdictUi(
-    row: StockRow,
-    history: List<SignalEntity>,
-    config: ScoringConfig,
-): VerdictUi? {
-    val signal = row.signal ?: return null
-    val held = row.holding != null
-    val d = parseDetails(signal.reasonsJson)
-    val label = Action.labelFor(signal.action) ?: signal.action
-    val why = VerdictExplainer.explain(d.contributions, d.reasons, signal.confidence, signal.newsCoverage)
-    val horizon = runCatching { Horizon.valueOf(row.stock.horizon) }.getOrDefault(Horizon.LONG)
-    val profile = config.profile(horizon)
-    val weights = profile.weights
-    val fallback =
-        mapOf(
-            "fundamentals" to signal.fundScore * weights.fundamentals,
-            "news" to signal.newsScore * weights.news,
-            "insider" to signal.insiderScore * weights.insider,
-            "ownership" to signal.ownershipScore * weights.ownership,
-            "macro" to signal.macroScore * weights.macro,
-            "regime" to signal.regimeScore * weights.regime,
-        )
-    val contrib = d.contributions ?: fallback
-    val scale = maxOf(0.25, contrib.values.maxOfOrNull { abs(it) } ?: 0.0)
-    val drivers =
-        componentOrder
-            .sortedWith(compareByDescending<String> { (d.evidence?.get(it) ?: 1.0) > 0 }.thenByDescending { abs(contrib[it] ?: 0.0) })
-            .map { k ->
-                DriverUi(
-                    key = k,
-                    label = componentLabel(k),
-                    value = contrib[k] ?: 0.0,
-                    scale = scale,
-                    hasData = (d.evidence?.get(k) ?: 1.0) > 0,
-                    reasons = d.reasons[k].orEmpty(),
-                )
-            }
-    // Only a change of the same kind: Watch → Hold just means the user entered a holding.
-    val previous = history.drop(1).firstOrNull { it.action != signal.action && Action.sameFamily(it.action, signal.action) }
-    val since = history.takeWhile { it.action == signal.action }.lastOrNull()?.createdAt ?: signal.createdAt
-    return VerdictUi(
-        signalId = signal.id,
-        action = signal.action,
-        label = label,
-        sentence = actionSentence(signal.action) + if (held) " · you hold this stock" else "",
-        outlook = signal.outlook.lowercase(),
-        confidencePct = "%.0f%%".format(signal.confidence * 100),
-        newsCoveragePct = if (signal.newsCoverage < 0.995) "%.0f%%".format(signal.newsCoverage * 100) else null,
-        why = why,
-        score = signal.score,
-        thresholds = profile.thresholds.let { it.trim to it.buy },
-        drivers = drivers,
-        notes = d.notes,
-        createdAt = signal.createdAt,
-        previousLabel = previous?.let { Action.labelFor(it.action) },
-        sinceDate = formatDate(since),
-    )
-}
 
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
@@ -178,7 +82,7 @@ internal fun VerdictCard(
                 }
             }
 
-            ScoreScale(verdict.score, verdict.thresholds, reveal)
+            ScoreScale(verdict.score, verdict.cuts, reveal)
 
             Text("What's moving the score", style = MaterialTheme.typography.titleSmall, modifier = Modifier.padding(top = 6.dp))
             verdict.drivers.forEach { d -> DriverRow(d, reveal = reveal) }
@@ -211,11 +115,14 @@ internal fun Fact(
     Text(value, style = MaterialTheme.typography.bodyMedium, fontWeight = FontWeight.Medium)
 }
 
-/** −1 … +1 track: sell side (left of the trim line), neutral middle, buy side (right of the buy line), with a marker at the score. */
+/**
+ * −1 … +1 track with a marker at the score: sell side left of the trim line (stronger left of the sell line for a
+ * holding), neutral middle, buy side right of the buy line. The lines are the ones this verdict used.
+ */
 @Composable
 internal fun ScoreScale(
     score: Double,
-    cuts: Pair<Double, Double>,
+    cuts: ScoreCuts,
     reveal: () -> Float = { 1f },
 ) {
     val loss = lossColor()
@@ -229,8 +136,9 @@ internal fun ScoreScale(
             val top = (size.height - h) / 2
             val r = CornerRadius(h / 2, h / 2)
             drawRoundRect(track, Offset(0f, top), Size(size.width, h), r)
-            drawRoundRect(loss.copy(alpha = 0.55f), Offset(0f, top), Size(x(cuts.first), h), r)
-            drawRoundRect(gain.copy(alpha = 0.55f), Offset(x(cuts.second), top), Size(size.width - x(cuts.second), h), r)
+            drawRoundRect(loss.copy(alpha = 0.55f), Offset(0f, top), Size(x(cuts.trim), h), r)
+            cuts.sell?.let { drawRoundRect(loss, Offset(0f, top), Size(x(it), h), r) }
+            drawRoundRect(gain.copy(alpha = 0.55f), Offset(x(cuts.buy), top), Size(size.width - x(cuts.buy), h), r)
             // The marker travels from the neutral middle to the score as the card appears.
             val at = Offset(x(score * reveal()), size.height / 2)
             drawCircle(marker, radius = 7.dp.toPx(), center = at)

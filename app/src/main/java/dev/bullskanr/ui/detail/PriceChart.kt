@@ -5,7 +5,9 @@ import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.drawWithCache
 import androidx.compose.ui.geometry.Offset
@@ -21,6 +23,7 @@ import androidx.compose.ui.unit.dp
 import dev.bullskanr.data.db.PriceHistoryEntity
 import dev.bullskanr.ui.theme.gainColor
 import dev.bullskanr.ui.theme.lossColor
+import kotlin.math.roundToInt
 
 /** A chart marker: index into the plotted closes, and whether the news was good. */
 internal data class ChartMarker(
@@ -53,33 +56,37 @@ internal fun PriceChart(
     val good = gainColor()
     val bad = lossColor()
     val values = remember(closes) { closes.map { it.close } }
+    // The gestures below outlive recompositions (they restart only when the closes change), so they must call the
+    // latest callback: after a range switch with identical closes the old one writes to discarded state (UI-02).
+    val select by rememberUpdatedState(onSelect)
     if (values.size < 2) return
 
+    // Nearest day, so the latest close is as easy to reach as any other.
     fun indexAt(
         x: Float,
         width: Float,
-    ) = ((x / width) * (values.size - 1)).toInt().coerceIn(0, values.size - 1)
+    ) = ((x / width) * (values.size - 1)).roundToInt().coerceIn(0, values.size - 1)
     Spacer(
         modifier
             .semantics { contentDescription = description }
             // A horizontal drag scrubs through the days; vertical swipes still scroll the page.
             .pointerInput(values) {
                 detectHorizontalDragGestures(
-                    onDragStart = { onSelect(indexAt(it.x, size.width.toFloat())) },
-                    onDragEnd = { onSelect(null) },
-                    onDragCancel = { onSelect(null) },
+                    onDragStart = { select(indexAt(it.x, size.width.toFloat())) },
+                    onDragEnd = { select(null) },
+                    onDragCancel = { select(null) },
                     onHorizontalDrag = { change, _ ->
                         change.consume()
-                        onSelect(indexAt(change.position.x, size.width.toFloat()))
+                        select(indexAt(change.position.x, size.width.toFloat()))
                     },
                 )
             }
             // Touch and hold shows that day; lifting the finger returns to the latest price.
             .pointerInput(values) {
                 detectTapGestures(onPress = { at ->
-                    onSelect(indexAt(at.x, size.width.toFloat()))
+                    select(indexAt(at.x, size.width.toFloat()))
                     tryAwaitRelease()
-                    onSelect(null)
+                    select(null)
                 })
             }.drawWithCache {
                 val min = values.min()

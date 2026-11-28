@@ -202,6 +202,17 @@ class ScoringService(
                 put("notes", arr(r.decision.notes))
                 put("contrib", buildJsonObject { r.contributions.forEach { (k, v) -> put(k, JsonPrimitive(v)) } })
                 put("evidence", buildJsonObject { r.components.forEach { (k, c) -> put(k, JsonPrimitive(c.evidence)) } })
+                // The cut-offs this verdict used, so the score bar draws them, not the profile's plain lines (UI-08).
+                r.decision.cutoffs?.let { c ->
+                    put(
+                        "cuts",
+                        buildJsonObject {
+                            put("buy", JsonPrimitive(c.buy))
+                            put("trim", JsonPrimitive(c.trim))
+                            put("sell", JsonPrimitive(c.sell))
+                        },
+                    )
+                }
             }
         val c = r.components
         return SignalEntity(

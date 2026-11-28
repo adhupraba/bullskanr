@@ -114,6 +114,13 @@ class Settings(
             prefs.edit().putStringSet("noDataDates", v).apply()
         }
 
+    /** True once the notification permission was asked for, so the app asks only once, not on every start (UI-11). */
+    var askedNotificationPermission: Boolean
+        get() = prefs.getBoolean("askedNotifications", false)
+        set(v) {
+            prefs.edit().putBoolean("askedNotifications", v).apply()
+        }
+
     /** One-time startup repair flag: clears pre-fix [noDataDates] entries from non-404 errors. */
     var repairedNoDataDates: Boolean
         get() = prefs.getBoolean("repairedNoDataDates", false)

@@ -26,8 +26,9 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import dev.bullskanr.data.db.PriceEntity
 import dev.bullskanr.data.db.PriceHistoryEntity
-import dev.bullskanr.domain.Dates
+import dev.bullskanr.data.db.latestPriceFrom
 import dev.bullskanr.ui.components.Hint
+import dev.bullskanr.ui.format.formatDayLabel
 import dev.bullskanr.ui.format.formatRupees
 import dev.bullskanr.ui.theme.TabularNumbers
 import dev.bullskanr.ui.theme.rememberReveal
@@ -53,8 +54,7 @@ internal enum class ChartRange(
 internal fun PriceEntity.dayChange(): Double? = prevClose?.let { (close - it) / it }
 
 /** "today" for today's close, else "on 27 Nov", so a stale price never looks current. */
-internal fun PriceEntity.dayLabel(): String =
-    LocalDate.parse(date).let { if (it == LocalDate.now(Dates.IST)) "today" else "on ${it.format(shortDate)}" }
+internal fun PriceEntity.dayLabel(): String = formatDayLabel(date)
 
 /**
  * Latest close and day change above an interactive chart (1M / 3M / 1Y). Touching the chart shows that day's close
@@ -69,8 +69,10 @@ internal fun PriceHero(
     modifier: Modifier = Modifier,
     priceModifier: Modifier = Modifier,
 ) = Column(modifier.fillMaxWidth().padding(top = 4.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+    // Prices need no analysis: without a latest-price row yet, the newest stored close stands in.
+    val price = price ?: remember(history) { latestPriceFrom("", history) }
     if (price == null) {
-        Hint("The price appears after the first analysis.")
+        Hint("The price appears once the first prices are fetched.")
         return@Column
     }
     var range by rememberSaveable { mutableStateOf(ChartRange.M3) }
