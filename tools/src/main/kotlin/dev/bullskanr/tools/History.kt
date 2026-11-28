@@ -12,18 +12,13 @@ import kotlinx.serialization.json.JsonElement
 import kotlinx.serialization.json.JsonNull
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
-import java.io.ByteArrayInputStream
 import java.io.File
 import java.net.URLEncoder
-import java.time.DayOfWeek
 import java.time.LocalDate
 import java.time.LocalTime
 import java.time.ZoneId
 import java.time.format.DateTimeFormatter
 import java.util.Locale
-import java.util.TreeMap
-import java.util.zip.ZipInputStream
-import kotlin.math.abs
 
 data class UniverseRow(
     val symbol: String,
@@ -48,29 +43,16 @@ data class DatedOwnership(
     val publishedAt: Long,
 )
 
-/** Split/bonus-adjusted closes per symbol, plus index closes. */
-class PriceTable(
-    val closes: Map<String, TreeMap<LocalDate, Double>>,
-    val indices: Map<String, TreeMap<LocalDate, Double>>,
-) {
-    val tradingDays: List<LocalDate> =
-        closes.values
-            .flatMap { it.keys }
-            .toSortedSet()
-            .toList()
-
-    fun close(
-        symbol: String,
-        d: LocalDate,
-    ) = closes[symbol]?.get(d)
-}
-
 /**
  * Downloads (once, cached in data/cache) and loads 3 years of point-in-time history for the backtest universe.
  */
 class History(
     private val root: File = File("data"),
 ) {
+    private companion object {
+        const val INSIDER_DISCLOSURE_LAG_MS = 7 * 86_400_000L
+    }
+
     private val cache = File(root, "cache")
     private val json =
         Json {
@@ -121,137 +103,14 @@ class History(
 
     // ───────────── prices ─────────────
 
-    private fun weekdays(
-        from: LocalDate,
-        to: LocalDate,
-    ) = generateSequence(from) { it.plusDays(1) }
-        .takeWhile { !it.isAfter(to) }
-        .filter { it.dayOfWeek != DayOfWeek.SATURDAY && it.dayOfWeek != DayOfWeek.SUNDAY }
-        .toList()
+    private val prices by lazy { PriceLoader(cache, ::log) }
 
-    private fun unzip(b: ByteArray): String =
-        ZipInputStream(ByteArrayInputStream(b)).use { z ->
-            z.nextEntry
-            z.readBytes().toString(Charsets.UTF_8)
-        }
-
-    /** symbol → (close, prevClose) for EQ series on day d, from either bhavcopy format. */
-    private fun bhav(d: LocalDate): Map<String, Pair<Double, Double?>>? {
-        val udiff = !d.isBefore(LocalDate.of(2024, 7, 8))
-        if (udiff) {
-            val b =
-                Net.cached(
-                    File(cache, "bhav/new/$d.zip"),
-                    "https://nsearchives.nseindia.com/content/cm/BhavCopy_NSE_CM_0_0_0_%04d%02d%02d_F_0000.csv.zip".format(
-                        d.year,
-                        d.monthValue,
-                        d.dayOfMonth,
-                    ),
-                )
-            if (b != null) {
-                val lines = unzip(b).lines()
-                val h = lines.first().split(',')
-                val iS = h.indexOf("TckrSymb")
-                val iSer = h.indexOf("SctySrs")
-                val iC = h.indexOf("ClsPric")
-                val iP = h.indexOf("PrvsClsgPric")
-                return lines
-                    .drop(1)
-                    .mapNotNull { l ->
-                        val c = l.split(',')
-                        if (c.size > iC &&
-                            c[iSer] == "EQ"
-                        ) {
-                            c[iS] to (c[iC].toDouble() to c[iP].toDoubleOrNull())
-                        } else {
-                            null
-                        }
-                    }.toMap()
-            }
-        }
-        val m = d.format(mon).uppercase()
-        val b =
-            Net.cached(
-                File(cache, "bhav/old/$d.zip"),
-                "https://nsearchives.nseindia.com/content/historical/EQUITIES/${d.year}/$m/cm%02d$m${d.year}bhav.csv.zip".format(
-                    d.dayOfMonth,
-                ),
-            )
-                ?: return null
-        val lines = unzip(b).lines()
-        val h = lines.first().split(',').map { it.trim() }
-        val iS = h.indexOf("SYMBOL")
-        val iSer = h.indexOf("SERIES")
-        val iC = h.indexOf("CLOSE")
-        val iP = h.indexOf("PREVCLOSE")
-        return lines
-            .drop(1)
-            .mapNotNull { l ->
-                val c = l.split(',')
-                if (c.size > iP &&
-                    c[iSer].trim() == "EQ"
-                ) {
-                    c[iS].trim() to (c[iC].toDouble() to c[iP].toDoubleOrNull())
-                } else {
-                    null
-                }
-            }.toMap()
-    }
-
-    private fun indexDay(d: LocalDate): Map<String, Double>? {
-        val b =
-            Net.cached(
-                File(cache, "indices/$d.csv"),
-                "https://nsearchives.nseindia.com/content/indices/ind_close_all_%02d%02d%04d.csv".format(
-                    d.dayOfMonth,
-                    d.monthValue,
-                    d.year,
-                ),
-            )
-                ?: return null
-        return b
-            .toString(Charsets.UTF_8)
-            .lineSequence()
-            .drop(1)
-            .mapNotNull { l ->
-                val c = l.split(',')
-                if (c.size < 6) null else c[5].trim().toDoubleOrNull()?.let { c[0].trim().uppercase() to it }
-            }.toMap()
-    }
-
+    /** Split/bonus-adjusted daily closes for [symbols] and index closes, from cached NSE archives ([PriceLoader]). */
     fun loadPrices(
         symbols: Set<String>,
         from: LocalDate,
         to: LocalDate,
-    ): PriceTable {
-        val raw = HashMap<String, TreeMap<LocalDate, Pair<Double, Double?>>>()
-        val idx = HashMap<String, TreeMap<LocalDate, Double>>()
-        val days = weekdays(from, to)
-        days.forEachIndexed { i, d ->
-            if (i % 50 == 0) log("prices ${i + 1}/${days.size} ($d)")
-            bhav(d)?.forEach { (s, v) -> if (s in symbols) raw.getOrPut(s) { TreeMap() }[d] = v }
-            indexDay(d)?.forEach { (n, v) -> if (n in setOf("NIFTY 50", "INDIA VIX", "NIFTY 200")) idx.getOrPut(n) { TreeMap() }[d] = v }
-        }
-        // Back-adjust for splits/bonuses: NSE's previous close on an ex-date is already adjusted.
-        val adjusted =
-            raw.mapValues { (_, series) ->
-                val entries = series.entries.toList()
-                val factors = DoubleArray(entries.size) { 1.0 }
-                for (k in 1 until entries.size) {
-                    val prevClose = entries[k].value.second ?: continue
-                    val f = prevClose / entries[k - 1].value.first
-                    if (abs(f - 1) > 0.03 && f > 0.05 && f < 1.0) factors[k] = f
-                }
-                val out = TreeMap<LocalDate, Double>()
-                var cum = 1.0
-                for (k in entries.indices.reversed()) {
-                    out[entries[k].key] = entries[k].value.first * cum
-                    cum *= factors[k]
-                }
-                out
-            }
-        return PriceTable(adjusted, idx)
-    }
+    ): PriceTable = prices.load(symbols, from, to)
 
     // ───────────── per-symbol filings ─────────────
 
@@ -356,7 +215,9 @@ class History(
                 ),
             ).forEach { r ->
                 val tradeAt = Dates.parseDateTime(r.s("acqtoDt")) ?: return@forEach
-                val pub = Dates.parseDateTime(r.s("date")) ?: tradeAt
+                // Without a disclosure date, the trade date would be look-ahead: SEBI allows two trading days to
+                // disclose, so assume a week (TOOLS-04).
+                val pub = Dates.parseDateTime(r.s("date")) ?: (tradeAt + INSIDER_DISCLOSURE_LAG_MS)
                 var buy = r.d("buyValue") ?: 0.0
                 var sell = r.d("sellValue") ?: 0.0
                 if (buy == 0.0 && sell == 0.0) {

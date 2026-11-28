@@ -81,23 +81,30 @@ object Net {
         throw last ?: IOException("failed $url")
     }
 
-    /** Cached GET. A cached "404" marker avoids re-asking for files that don't exist (holidays). */
+    /**
+     * Cached GET. A cached "404" marker avoids re-asking for files that don't exist (holidays), but only when
+     * [finalMissing]: a file for a recent day may just not be published yet, so its 404 is neither saved nor trusted.
+     */
     fun cached(
         cacheFile: File,
         url: String,
         headers: Map<String, String> = emptyMap(),
         gapMs: Long = 400,
+        finalMissing: Boolean = true,
     ): ByteArray? {
         val miss = File(cacheFile.path + ".404")
         if (cacheFile.exists()) return cacheFile.readBytes()
-        if (miss.exists()) return null
+        if (miss.exists()) {
+            if (finalMissing) return null
+            miss.delete() // saved by an older version for a day that is recent: ask again
+        }
         cacheFile.parentFile.mkdirs()
         return try {
             val b = fetch(url, headers, gapMs)
             cacheFile.writeBytes(b)
             b
         } catch (e: Missing) {
-            miss.writeText("")
+            if (finalMissing) miss.writeText("")
             null
         }
     }

@@ -18,6 +18,9 @@ class Tuner(
     private val keys = listOf("fundamentals", "insider", "ownership", "regime")
     private val hz = 63
 
+    /** How much better tuned weights must do out of sample, overall and in the last window, to replace the config. */
+    private val margin = 0.005
+
     private fun combined(
         o: Obs,
         w: Map<String, Double>,
@@ -73,10 +76,10 @@ class Tuner(
         )
         val oosTuned = mutableListOf<Double>()
         val oosPrior = mutableListOf<Double>()
-        var start = 12
-        while (start + 3 <= dates.size) {
-            val trainDates = dates.take(start).toSet()
-            val testDates = dates.drop(start).take(6).toSet()
+        // The weights picked in the last window: trained only on dates before it, then tested on it. Unlike a
+        // full-sample best, they were themselves tested out of sample, so only they may ship (TOOLS-01).
+        var last: Triple<Map<String, Double>, Double, Double>? = null
+        for ((trainDates, testDates) in walkForwardWindows(dates, gap = Stats.overlapLags(hz) + 1)) {
             val train = obs.filter { it.date in trainDates }
             val test = obs.filter { it.date in testDates }
             val best = candidates.maxBy { w -> BacktestReport.ic(train, hz) { combined(it, w) }.mean.takeIf { m -> m.isFinite() } ?: -1.0 }
@@ -85,6 +88,7 @@ class Tuner(
             val pIc = BacktestReport.ic(test, hz) { combined(it, prior) }.mean
             if (tIc.isFinite()) oosTuned += tIc
             if (pIc.isFinite()) oosPrior += pIc
+            last = Triple(best, tIc, pIc)
             sb.append(
                 "| ${testDates.min()} … ${testDates.max()} | %.3f | %s | %.3f | %.3f |\n".format(
                     trainIc,
@@ -95,36 +99,51 @@ class Tuner(
                     pIc,
                 ),
             )
-            start += 6
         }
         sb.append(
-            "\n**Out-of-sample mean IC:** tuned %.3f vs prior %.3f over %d test windows.\n\n".format(
+            "\n**Out-of-sample mean IC:** tuned %.3f vs prior %.3f over %d test windows ".format(
                 oosTuned.average(),
                 oosPrior.average(),
                 oosTuned.size,
-            ),
+            ) + "(training stops ${Stats.overlapLags(hz) + 1} months before each test window, so no forward return overlaps it).\n\n",
         )
-        val finalW = candidates.maxBy { w -> BacktestReport.ic(obs, hz) { combined(it, w) }.mean.takeIf { m -> m.isFinite() } ?: -1.0 }
-        val adopt = oosTuned.isNotEmpty() && oosTuned.average() > oosPrior.average()
-        sb.append("Full-sample best weights: ${keys.joinToString(", ") { "$it %.1f".format(finalW.getValue(it)) }}.\n\n")
+        val shipped = last?.first
+        val adopt =
+            last != null &&
+                oosTuned.isNotEmpty() &&
+                oosTuned.average() > oosPrior.average() + margin &&
+                last.second > last.third + margin
+        shipped?.let { w ->
+            sb.append(
+                "Weights that would ship (last window's pick, tested out of sample): ${keys.joinToString(
+                    ", ",
+                ) { "$it %.1f".format(w.getValue(it)) }}.\n\n",
+            )
+        }
         sb.append(
             if (adopt) {
-                "Recommendation: **adopt** (beats the priors out of sample). A proposed config was written next to this report.\n"
+                "Recommendation: **adopt** (beats the priors by more than %.3f out of sample, overall and in the last window). A proposed config was written next to this report.\n"
+                    .format(
+                        margin,
+                    )
             } else {
-                "Recommendation: **keep priors** (tuned weights did not beat them out of sample).\n"
+                "Recommendation: **keep priors** (tuned weights did not beat them by %.3f out of sample, overall and in the last window).\n"
+                    .format(
+                        margin,
+                    )
             },
         )
         outDir.mkdirs()
         File(outDir, "tuning.md").writeText(sb.toString())
-        if (adopt) {
+        if (adopt && shipped != null) {
             // Keep news + macro shares from the prior; distribute the rest per the tuned mix.
             fun rescale(w: Weights): Weights {
                 val rest = 1.0 - w.news - w.macro
                 return w.copy(
-                    fundamentals = rest * finalW.getValue("fundamentals"),
-                    insider = rest * finalW.getValue("insider"),
-                    ownership = rest * finalW.getValue("ownership"),
-                    regime = rest * finalW.getValue("regime"),
+                    fundamentals = rest * shipped.getValue("fundamentals"),
+                    insider = rest * shipped.getValue("insider"),
+                    ownership = rest * shipped.getValue("ownership"),
+                    regime = rest * shipped.getValue("regime"),
                 )
             }
             val proposed =
@@ -142,5 +161,29 @@ class Tuner(
             ).writeText(Json { prettyPrint = true }.encodeToString(ScoringConfig.serializer(), proposed))
         }
         h.log("Tuning written: ${File(outDir, "tuning.md")}")
+    }
+
+    internal companion object {
+        /** First training length (monthly dates) and how far each test window reaches. */
+        private const val FIRST_TRAIN = 12
+        private const val TEST_LENGTH = 6
+        private const val MIN_TEST = 3
+
+        /**
+         * Walk-forward (train dates, test dates) windows over [dates] (sorted, monthly). Training stops [gap] dates
+         * before each test window, so no training observation's forward return reaches into it.
+         */
+        fun walkForwardWindows(
+            dates: List<LocalDate>,
+            gap: Int,
+        ): List<Pair<Set<LocalDate>, Set<LocalDate>>> {
+            val out = mutableListOf<Pair<Set<LocalDate>, Set<LocalDate>>>()
+            var start = FIRST_TRAIN
+            while (start + MIN_TEST <= dates.size) {
+                out += dates.take(start - gap).toSet() to dates.drop(start).take(TEST_LENGTH).toSet()
+                start += TEST_LENGTH
+            }
+            return out
+        }
     }
 }

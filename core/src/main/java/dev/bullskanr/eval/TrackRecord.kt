@@ -3,7 +3,7 @@ package dev.bullskanr.eval
 import java.time.LocalDate
 import java.util.TreeMap
 
-/** One issued signal (the last one per stock per day). */
+/** One issued signal (the last one per stock per day); it is entered at the next trading day's close. */
 data class SignalPoint(
     val symbol: String,
     val day: LocalDate,
@@ -47,7 +47,9 @@ object TrackRecord {
     ): List<SignalOutcome> =
         signals.flatMap { s ->
             val series = closes[s.symbol] ?: return@flatMap emptyList()
-            val entry = series.ceilingEntry(s.day) ?: return@flatMap emptyList()
+            // Enter on the next trading day's close: a verdict is stored after the run, often after the market closed, so
+            // the signal day's own close (and any gap that followed news) was never really available (EVAL-01).
+            val entry = series.higherEntry(s.day) ?: return@flatMap emptyList()
             val n0 = nifty.floorEntry(entry.key)?.value ?: return@flatMap emptyList()
             horizons.mapNotNull { hz ->
                 val after = series.tailMap(entry.key, false).entries.take(hz)

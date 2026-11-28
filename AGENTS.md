@@ -23,7 +23,7 @@ suggests Buy / Add / Hold / Trim / Sell / Watch / Avoid.
 | Format everything | `./gradlew spotlessApply` |
 | Format some files (fast, no Gradle) | `scripts/ktlint.sh --format path/to/File.kt` |
 | Everything that must pass | `scripts/check.sh` (`--fix` formats first) |
-| Unit tests only | `./gradlew :core:test :app:testDebugUnitTest` |
+| Unit tests only | `./gradlew :core:test :tools:test :app:testDebugUnitTest` |
 | Install on the USB phone (keeps data) | `scripts/install.sh` |
 | Drive the phone (dump, tap, screenshot) | `scripts/device/ui.py` |
 

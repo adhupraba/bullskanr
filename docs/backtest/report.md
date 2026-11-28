@@ -2,31 +2,33 @@
 
 Observations: 6455 stock-months, 35 rebalance dates, 199 stocks.
 
-Rank IC = Spearman correlation between the signal and the next-period return in excess of the Nifty 50, per date, averaged. |t| > 2 ≈ statistically meaningful.
+Rank IC = Spearman correlation between the signal and the next-period return in excess of the Nifty 50, per date, averaged. t-stats use Newey-West standard errors (overlapping horizons); |t| > 2 ≈ statistically meaningful.
+
+**Universe caveat:** today's Nifty 200 is applied to every past date, so stocks that left the index are missing and those that joined by rising are in from the start (survivorship bias). This flatters momentum and quality signals; read the ICs as upper bounds.
 
 ## Horizon 21 trading days
 
 | Signal | mean IC | t-stat | dates | % dates IC>0 | top-minus-bottom quintile |
 |---|---|---|---|---|---|
-| **combined score** | 0.027 | 1.96 | 35 | 63% | +0.70% |
-| component: fundamentals | 0.010 | 0.57 | 35 | 57% | +0.63% |
-| component: insider | -0.055 | -0.88 | 19 | 32% | NaN% |
-| component: ownership | 0.018 | 0.92 | 35 | 57% | +0.11% |
-| component: regime | NaN | NaN | 0 | NaN% | -0.53% |
-| feature: earnings_trend_pos | 0.007 | 0.60 | 35 | 66% | -0.70% |
-| feature: low_vol_60 | -0.032 | -0.96 | 35 | 37% | -1.32% |
-| feature: mom_12_1 | 0.003 | 0.12 | 35 | 57% | -0.65% |
-| feature: mom_3 | -0.000 | -0.00 | 35 | 54% | +0.12% |
-| feature: mom_6_1 | 0.002 | 0.06 | 35 | 57% | -0.30% |
-| feature: near_52w_high | -0.002 | -0.09 | 35 | 51% | -1.03% |
-| feature: profit_growth_accel | 0.015 | 0.82 | 35 | 43% | +1.25% |
-| feature: profit_yoy | 0.015 | 0.82 | 35 | 66% | +0.60% |
-| feature: rev_1m | -0.010 | -0.38 | 35 | 49% | +0.05% |
-| feature: revenue_yoy | 0.010 | 0.52 | 35 | 51% | +0.54% |
+| **combined score** | 0.026 | 1.93 | 35 | 63% | +0.69% |
+| component: fundamentals | 0.009 | 0.51 | 35 | 57% | +0.62% |
+| component: insider | -0.055 | -0.91 | 19 | 32% | NaN% |
+| component: ownership | 0.018 | 0.96 | 35 | 57% | +0.11% |
+| component: regime | NaN | NaN | 0 | NaN% | -0.55% |
+| feature: earnings_trend_pos | 0.007 | 0.59 | 35 | 66% | -0.73% |
+| feature: low_vol_60 | -0.031 | -0.94 | 35 | 43% | -1.30% |
+| feature: mom_12_1 | 0.003 | 0.11 | 35 | 54% | -0.65% |
+| feature: mom_3 | -0.001 | -0.02 | 35 | 51% | +0.06% |
+| feature: mom_6_1 | 0.000 | 0.00 | 35 | 57% | -0.38% |
+| feature: near_52w_high | -0.002 | -0.08 | 35 | 51% | -1.03% |
+| feature: profit_growth_accel | 0.014 | 0.79 | 35 | 43% | +1.21% |
+| feature: profit_yoy | 0.014 | 0.76 | 35 | 66% | +0.55% |
+| feature: rev_1m | -0.010 | -0.38 | 35 | 49% | +0.06% |
+| feature: revenue_yoy | 0.009 | 0.51 | 35 | 51% | +0.53% |
 
 | Score quintile | Q1 (lowest) | Q2 | Q3 | Q4 | Q5 (highest) |
 |---|---|---|---|---|---|
-| mean excess | +0.60% | +0.54% | +0.44% | +0.74% | +1.34% |
+| mean excess | +0.60% | +0.54% | +0.44% | +0.72% | +1.33% |
 
 | Avoid driven by | n | mean excess | hit rate |
 |---|---|---|---|
@@ -41,32 +43,32 @@ Rank IC = Spearman correlation between the signal and the next-period return in 
 | Action | n | mean excess return | hit rate (excess > 0) |
 |---|---|---|---|
 | AVOID | 980 | +0.56% | 51% |
-| BUY | 2621 | +0.89% | 52% |
+| BUY | 2621 | +0.87% | 52% |
 | WATCH | 2854 | +0.58% | 51% |
 
 ## Horizon 63 trading days
 
 | Signal | mean IC | t-stat | dates | % dates IC>0 | top-minus-bottom quintile |
 |---|---|---|---|---|---|
-| **combined score** | 0.047 | 3.09 | 33 | 76% | +2.40% |
-| component: fundamentals | 0.029 | 1.53 | 33 | 70% | +1.53% |
-| component: insider | -0.018 | -0.36 | 19 | 42% | NaN% |
-| component: ownership | 0.036 | 1.96 | 33 | 61% | +1.48% |
-| component: regime | NaN | NaN | 0 | NaN% | -1.55% |
-| feature: earnings_trend_pos | -0.013 | -0.95 | 33 | 42% | -1.88% |
-| feature: low_vol_60 | -0.015 | -0.41 | 33 | 48% | -2.66% |
-| feature: mom_12_1 | -0.018 | -0.70 | 33 | 48% | -1.70% |
-| feature: mom_3 | -0.042 | -1.40 | 33 | 39% | -2.00% |
-| feature: mom_6_1 | -0.020 | -0.77 | 33 | 45% | -2.29% |
-| feature: near_52w_high | -0.012 | -0.49 | 33 | 45% | -2.44% |
-| feature: profit_growth_accel | 0.007 | 0.47 | 33 | 52% | +1.57% |
-| feature: profit_yoy | 0.034 | 1.85 | 33 | 73% | +0.78% |
-| feature: rev_1m | 0.029 | 1.28 | 33 | 48% | +1.03% |
-| feature: revenue_yoy | 0.042 | 2.39 | 33 | 61% | +2.03% |
+| **combined score** | 0.046 | 2.33 | 33 | 76% | +2.37% |
+| component: fundamentals | 0.028 | 1.21 | 33 | 70% | +1.50% |
+| component: insider | -0.018 | -0.30 | 19 | 42% | NaN% |
+| component: ownership | 0.036 | 1.46 | 33 | 61% | +1.48% |
+| component: regime | NaN | NaN | 0 | NaN% | -1.58% |
+| feature: earnings_trend_pos | -0.013 | -0.73 | 33 | 42% | -1.92% |
+| feature: low_vol_60 | -0.015 | -0.31 | 33 | 48% | -2.61% |
+| feature: mom_12_1 | -0.018 | -0.50 | 33 | 45% | -1.69% |
+| feature: mom_3 | -0.042 | -1.07 | 33 | 39% | -2.11% |
+| feature: mom_6_1 | -0.021 | -0.61 | 33 | 45% | -2.45% |
+| feature: near_52w_high | -0.012 | -0.36 | 33 | 45% | -2.43% |
+| feature: profit_growth_accel | 0.007 | 0.41 | 33 | 52% | +1.46% |
+| feature: profit_yoy | 0.034 | 1.52 | 33 | 73% | +0.68% |
+| feature: rev_1m | 0.029 | 1.17 | 33 | 48% | +1.06% |
+| feature: revenue_yoy | 0.041 | 1.92 | 33 | 61% | +2.00% |
 
 | Score quintile | Q1 (lowest) | Q2 | Q3 | Q4 | Q5 (highest) |
 |---|---|---|---|---|---|
-| mean excess | +1.75% | +1.39% | +1.44% | +2.05% | +4.06% |
+| mean excess | +1.75% | +1.39% | +1.44% | +2.03% | +4.03% |
 
 | Avoid driven by | n | mean excess | hit rate |
 |---|---|---|---|
@@ -81,32 +83,32 @@ Rank IC = Spearman correlation between the signal and the next-period return in 
 | Action | n | mean excess return | hit rate (excess > 0) |
 |---|---|---|---|
 | AVOID | 924 | +2.45% | 52% |
-| BUY | 2431 | +2.89% | 54% |
+| BUY | 2431 | +2.86% | 54% |
 | WATCH | 2703 | +1.25% | 50% |
 
 ## Horizon 126 trading days
 
 | Signal | mean IC | t-stat | dates | % dates IC>0 | top-minus-bottom quintile |
 |---|---|---|---|---|---|
-| **combined score** | 0.055 | 2.86 | 30 | 70% | +3.64% |
-| component: fundamentals | 0.041 | 2.08 | 30 | 63% | +2.08% |
-| component: insider | 0.049 | 1.29 | 19 | 63% | NaN% |
-| component: ownership | 0.024 | 2.03 | 30 | 60% | +1.32% |
-| component: regime | NaN | NaN | 0 | NaN% | -3.01% |
-| feature: earnings_trend_pos | -0.041 | -3.61 | 30 | 27% | -2.59% |
-| feature: low_vol_60 | -0.004 | -0.11 | 30 | 57% | -4.98% |
-| feature: mom_12_1 | -0.036 | -1.39 | 30 | 43% | -1.52% |
-| feature: mom_3 | -0.037 | -1.53 | 30 | 33% | -4.56% |
-| feature: mom_6_1 | -0.020 | -0.83 | 30 | 40% | -2.51% |
-| feature: near_52w_high | 0.002 | 0.10 | 30 | 57% | -3.69% |
-| feature: profit_growth_accel | -0.013 | -0.92 | 30 | 33% | -1.21% |
-| feature: profit_yoy | 0.043 | 2.20 | 30 | 63% | +1.23% |
-| feature: rev_1m | 0.016 | 0.63 | 30 | 63% | +1.73% |
-| feature: revenue_yoy | 0.062 | 3.26 | 30 | 73% | +3.45% |
+| **combined score** | 0.054 | 1.67 | 30 | 70% | +3.55% |
+| component: fundamentals | 0.040 | 1.28 | 30 | 63% | +1.90% |
+| component: insider | 0.049 | 0.95 | 19 | 63% | NaN% |
+| component: ownership | 0.024 | 1.40 | 30 | 60% | +1.32% |
+| component: regime | NaN | NaN | 0 | NaN% | -3.04% |
+| feature: earnings_trend_pos | -0.041 | -2.48 | 30 | 27% | -2.63% |
+| feature: low_vol_60 | -0.003 | -0.05 | 30 | 57% | -4.86% |
+| feature: mom_12_1 | -0.036 | -0.79 | 30 | 47% | -1.55% |
+| feature: mom_3 | -0.038 | -1.40 | 30 | 33% | -4.68% |
+| feature: mom_6_1 | -0.020 | -0.51 | 30 | 40% | -2.58% |
+| feature: near_52w_high | 0.002 | 0.09 | 30 | 57% | -3.62% |
+| feature: profit_growth_accel | -0.015 | -1.06 | 30 | 33% | -1.47% |
+| feature: profit_yoy | 0.042 | 1.37 | 30 | 63% | +1.08% |
+| feature: rev_1m | 0.017 | 0.80 | 30 | 63% | +1.77% |
+| feature: revenue_yoy | 0.061 | 2.03 | 30 | 70% | +3.28% |
 
 | Score quintile | Q1 (lowest) | Q2 | Q3 | Q4 | Q5 (highest) |
 |---|---|---|---|---|---|
-| mean excess | +3.94% | +1.08% | +1.84% | +4.06% | +7.45% |
+| mean excess | +3.94% | +1.08% | +1.84% | +4.03% | +7.36% |
 
 | Avoid driven by | n | mean excess | hit rate |
 |---|---|---|---|
@@ -121,7 +123,7 @@ Rank IC = Spearman correlation between the signal and the next-period return in 
 | Action | n | mean excess return | hit rate (excess > 0) |
 |---|---|---|---|
 | AVOID | 852 | +4.11% | 53% |
-| BUY | 2131 | +5.72% | 55% |
+| BUY | 2131 | +5.67% | 55% |
 | WATCH | 2485 | +1.71% | 49% |
 
 

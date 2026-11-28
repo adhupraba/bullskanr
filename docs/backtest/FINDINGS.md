@@ -6,6 +6,9 @@ using only data public before each date. Rank IC = Spearman of score vs next-per
 
 ## What holds up
 
+These t-stats are the original plain ones, about √3 to √6 too large on overlapping horizons; see "Tool fixes" at
+the end for Newey-West t-stats on the current config, where only the 3-month combined score stays above 2.
+
 | Signal | 3-month IC | 6-month IC | Notes |
 |---|---|---|---|
 | Combined score | 0.048 (t 3.2) | 0.062 (t 3.2) | Top quintile +7.8% vs index over 6 months |
@@ -63,3 +66,26 @@ Two review fixes were adjusted after testing them here:
 
 The rest of the 6-month gap is the bounded ownership window. News and macro are not in the backtest, so the news-trust
 rule (v3) and the news date fix are not measured here.
+
+## Tool fixes (batch 8, 28 Nov 2026; config v4-review-fixes)
+
+Batch 8 of `docs/REVIEW_ISSUES.md` fixed the tools themselves. ICs barely move; the significance does:
+
+| Signal | 1 month | 3 months | 6 months |
+|---|---|---|---|
+| Combined score | 0.026 (t 1.9) | 0.046 (t 2.3) | 0.054 (t 1.7) |
+| Ownership component | 0.018 (t 1.0) | 0.036 (t 1.5) | 0.024 (t 1.4) |
+| Revenue growth (feature) | 0.009 (t 0.5) | 0.041 (t 1.9) | 0.061 (t 2.0) |
+
+- **t-stats** now use Newey-West standard errors over the months that overlap (2 lags at 3 months, 5 at 6 months).
+  The plain ones counted overlapping months as independent. Only the 3-month combined score is clearly
+  significant; the 6-month edge is real in size (top quintile +3.6% over the index) but not proven.
+- **Price history:** a 404 for a recent day is no longer cached for ever, and a drop is only read as a split when no
+  trading day is missing in between (a missing day's move had looked like one).
+- **Insider dates:** a trade without a disclosure date is assumed public a week later, not on the trade date.
+- **Tuner:** training stops 3 months before each test window (no forward return overlaps it), and only weights that
+  were themselves tested out of sample (the last window's pick) can ship, with a 0.005 IC margin overall and in the
+  last window. Result unchanged: keep the hand-set weights (tuned 0.042 vs current 0.049 out of sample).
+- **Not fixed: survivorship bias (TOOLS-02).** The universe is today's Nifty 200 for every date. Fixing it needs
+  the historical constituent lists and filings for stocks that left the index, which need a long download from NSE.
+  Every report now says so; read the ICs as upper bounds.

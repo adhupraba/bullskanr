@@ -38,4 +38,11 @@ class TrackRecordTest {
             )
         assertTrue(out.isEmpty())
     }
+
+    @Test fun `EVAL-01 a signal enters at the next trading day's close, not its own`() {
+        // A BUY stored the evening after results: the next day gaps up 10%, then the price is flat.
+        val gap = TreeMap((0 until 20).associate { d0.plusDays(it.toLong()) to if (it == 0) 100.0 else 110.0 })
+        val out = TrackRecord.outcomes(listOf(SignalPoint("X", d0, "BUY", 0.6)), mapOf("X" to gap), series(0.0), listOf(5))
+        assertEquals(0.0, out.single().excess, 1e-9, "the overnight gap after the signal can't be credited to it")
+    }
 }
