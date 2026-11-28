@@ -94,21 +94,23 @@ internal fun PriceHero(
         }
     }
     if (shown.size < MIN_CHART_POINTS) {
-        Hint("The chart appears once a few days of prices are in.")
+        Hint("The chart appears once at least two days of prices are in.")
         return@Column
     }
-    val change = shown.last().close / shown.first().close - 1
+    val firstClose = shown.first().close
+    val change = if (firstClose > 0) shown.last().close / firstClose - 1 else 0.0
+    val caption = remember(shown, range) { rangeCaption(shown, range) }
     PriceChart(
         closes = shown,
         markers = news.markers,
         selected = { selected },
         lineColor = signColor(change),
         onSelect = { selected = it },
-        description = "${range.caption}: %+.1f%%".format(change * 100),
+        description = "$caption: %+.1f%%".format(change * 100),
         modifier = Modifier.fillMaxWidth().height(120.dp),
         reveal = rememberReveal(range to shown.last().date),
     )
-    ChartCaption(shown, pick, selected?.let(news::headlineAt), events.isNotEmpty(), range, change)
+    ChartCaption(shown, pick, selected?.let(news::headlineAt), events.isNotEmpty(), caption, change)
     SingleChoiceSegmentedButtonRow(Modifier.fillMaxWidth()) {
         ChartRange.entries.forEachIndexed { i, r ->
             SegmentedButton(
@@ -127,12 +129,12 @@ private fun ChartCaption(
     pick: PriceHistoryEntity?,
     event: ChartEvent?,
     hasEvents: Boolean,
-    range: ChartRange,
+    caption: String,
     change: Double,
 ) {
     if (pick == null) {
         Row {
-            Hint(if (hasEvents) "${range.caption}. Dots mark high-impact news." else range.caption, Modifier.weight(1f))
+            Hint(if (hasEvents) "$caption. Dots mark high-impact news." else caption, Modifier.weight(1f))
             Text(
                 "%+.1f%%".format(change * 100),
                 style = MaterialTheme.typography.bodySmall.merge(TabularNumbers),
@@ -150,7 +152,8 @@ private fun ChartCaption(
             overflow = TextOverflow.Ellipsis,
         )
     } else {
-        val since = pick.close / shown.first().close - 1
+        val firstClose = shown.first().close
+        val since = if (firstClose > 0) pick.close / firstClose - 1 else 0.0
         Row {
             Hint("Since ${LocalDate.parse(shown.first().date).format(shortDate)}", Modifier.weight(1f))
             Text("%+.1f%%".format(since * 100), style = MaterialTheme.typography.bodySmall.merge(TabularNumbers), color = signColor(since))
@@ -185,4 +188,23 @@ private fun DateChip(
     Text(text, style = MaterialTheme.typography.labelLarge, modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp))
 }
 
-private const val MIN_CHART_POINTS = 10
+/**
+ * Uses [ChartRange.caption] when [shown] reaches back to the start of [range], or "Since d MMM" when stored history
+ * is still shorter (so 9 days of prices don't read as "Past 3 months").
+ */
+internal fun rangeCaption(
+    shown: List<PriceHistoryEntity>,
+    range: ChartRange,
+): String {
+    val first = shown.firstOrNull()?.date?.let(LocalDate::parse) ?: return range.caption
+    val last = shown.lastOrNull()?.date?.let(LocalDate::parse) ?: return range.caption
+    val cutoff = last.minusDays(range.days)
+    return if (first.isAfter(cutoff.plusDays(RANGE_TOLERANCE_DAYS))) {
+        "Since ${first.format(shortDate)}"
+    } else {
+        range.caption
+    }
+}
+
+internal const val MIN_CHART_POINTS = 2
+private const val RANGE_TOLERANCE_DAYS = 7L

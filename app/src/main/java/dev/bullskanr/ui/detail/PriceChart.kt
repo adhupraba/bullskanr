@@ -85,8 +85,11 @@ internal fun PriceChart(
             .pointerInput(values) {
                 detectTapGestures(onPress = { at ->
                     select(indexAt(at.x, size.width.toFloat()))
-                    tryAwaitRelease()
-                    select(null)
+                    try {
+                        tryAwaitRelease()
+                    } finally {
+                        select(null)
+                    }
                 })
             }.drawWithCache {
                 val min = values.min()

@@ -35,6 +35,7 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
 import dev.bullskanr.data.db.PriceEntity
 import dev.bullskanr.data.db.StorySummary
+import dev.bullskanr.data.db.latestPriceFrom
 import dev.bullskanr.domain.SafeUrls
 import dev.bullskanr.ui.components.HeroKeys
 import dev.bullskanr.ui.components.ScreenList
@@ -117,13 +118,14 @@ fun StockDetailScreen(
             Column(
                 modifier.heroContainer(HeroKeys.card(symbol), RectangleShape).background(MaterialTheme.colorScheme.surface).fillMaxSize(),
             ) {
+                val compactPrice = row?.price ?: remember(symbol, prices) { latestPriceFrom(symbol, prices) }
                 StockTopBar(
                     title = symbol,
                     subtitle = row?.stock?.name,
                     scrolled = { scrolled.value },
                     onBack = onBack,
                     titleModifier = Modifier.heroText(HeroKeys.symbol(symbol)),
-                    actions = { CompactPrice(row?.price, visible = { priceOffScreen.value }) },
+                    actions = { CompactPrice(compactPrice, visible = { priceOffScreen.value }) },
                 )
                 ScreenList(state = listState) {
                     item(

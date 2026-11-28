@@ -46,4 +46,24 @@ class ChartNewsTest {
         assertEquals(2, news.markers.size)
         assertEquals("second", news.headlineAt(5)?.title)
     }
+
+    @Test fun `chart requires at least two closes so newly fetched prices appear right away`() {
+        assertEquals(2, MIN_CHART_POINTS)
+    }
+
+    @Test fun `rangeCaption says Since date until history reaches the chosen range`() {
+        val nineDays =
+            listOf("2026-11-16", "2026-11-18", "2026-11-20", "2026-11-25", "2026-11-27")
+                .map { PriceHistoryEntity("X", it, 100.0) }
+        assertEquals("Since 16 Nov", rangeCaption(nineDays, ChartRange.M1))
+        assertEquals("Since 16 Nov", rangeCaption(nineDays, ChartRange.M3))
+
+        val monthPlus =
+            listOf(
+                PriceHistoryEntity("X", "2026-10-28", 95.0),
+                PriceHistoryEntity("X", "2026-11-27", 100.0),
+            )
+        assertEquals("Past month", rangeCaption(monthPlus, ChartRange.M1))
+        assertEquals("Since 28 Oct", rangeCaption(monthPlus, ChartRange.M3))
+    }
 }

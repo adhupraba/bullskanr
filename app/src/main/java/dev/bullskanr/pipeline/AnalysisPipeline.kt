@@ -104,7 +104,7 @@ class AnalysisPipeline(
         }
         val symbols = stocks.map { it.symbol }
         progress("Market data")
-        log.attempt("Market data") { market.refresh(symbols, today, maxDays = 15).forEach(log::note) }
+        log.attempt("Market data") { market.refresh(symbols, today, maxDays = FULL_PRICE_DAYS).forEach(log::note) }
 
         val fetched = news.fetch(stocks, now, today, progress, includeFilings = true)
         var newFilings = 0
@@ -276,6 +276,7 @@ class AnalysisPipeline(
 
     companion object {
         private const val RETENTION_MS = 120 * 86_400_000L
+        private const val FULL_PRICE_DAYS = 25
         private const val CATCH_UP_BUDGET_MS = 90 * 60_000L
         private const val WATCH_BUDGET_MS = 5 * 60_000L
         private const val MAX_STACKTRACE_CHARS = 2000

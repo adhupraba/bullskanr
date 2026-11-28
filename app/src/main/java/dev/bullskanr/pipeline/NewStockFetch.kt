@@ -45,7 +45,7 @@ internal class NewStockFetch(
     }
 
     private companion object {
-        /** Days of the daily price file a new stock's fetch may download: enough for its 1M chart on a new phone. */
-        const val FETCH_PRICE_DAYS = 40
+        /** Trading days of daily prices a new stock's fetch may download: enough for its 1M chart on a new phone. */
+        const val FETCH_PRICE_DAYS = 30
     }
 }

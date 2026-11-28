@@ -35,6 +35,49 @@ class MarketData(
 
         /** How far back a stored close may be to serve as a stock's latest price; its date is shown with it. */
         private const val SEED_LOOKBACK_DAYS = 30L
+        private const val MIN_PROBE_BUFFER = 10
+        private const val MAX_CONSECUTIVE_ERRORS = 5
+
+        /**
+         * Backfills up to [targetDays] actual trading days from [candidates] (stopping after [maxProbes] network
+         * attempts or [MAX_CONSECUTIVE_ERRORS] non-404 failures so unreachable endpoints don't spin across a year).
+         * HTTP 404 responses for dates before [today] are recorded in [holidays].
+         */
+        internal suspend fun <T> backfillDays(
+            candidates: List<LocalDate>,
+            today: LocalDate,
+            targetDays: Int,
+            holidays: MutableSet<String>,
+            maxProbes: Int = maxOf(targetDays * 2, targetDays + MIN_PROBE_BUFFER),
+            fetch: suspend (LocalDate) -> T?,
+            onSuccess: suspend (LocalDate, T) -> Unit,
+            onError: (LocalDate, Throwable) -> Unit,
+        ): Int {
+            var fetched = 0
+            var probes = 0
+            var consecutiveErrors = 0
+            for (d in candidates) {
+                if (fetched >= targetDays || probes >= maxProbes) break
+                probes++
+                val result = runCatchingCancellable { fetch(d) }
+                val rows =
+                    result.getOrElse { e ->
+                        onError(d, e)
+                        consecutiveErrors++
+                        if (consecutiveErrors >= MAX_CONSECUTIVE_ERRORS) break
+                        continue
+                    }
+                consecutiveErrors = 0
+                if (rows == null) {
+                    // Only HTTP 404 returns null; non-404 errors and HTML challenge pages throw instead.
+                    if (d.isBefore(today)) holidays += d.toString()
+                    continue
+                }
+                onSuccess(d, rows)
+                fetched++
+            }
+            return fetched
+        }
     }
 
     /**
@@ -71,22 +114,20 @@ class MarketData(
                 it.toString() !in haveIdx &&
                     it.toString() !in holidays
             }
-        var idxFetched = 0
-        for (d in missingIdx.take(maxDays * 2)) { // files are small (~18 KB)
-            val rows =
-                runCatchingCancellable { nse.indexCloses(d) }.getOrElse {
-                    log += "indices $d: ${it.message}"
-                    continue
-                }
-            if (rows == null) {
-                // Only HTTP 404 returns null; non-404 errors and HTML challenge pages throw instead.
-                if (d.isBefore(today)) holidays += d.toString()
-                continue
-            }
-            db.market().upsertIndices(rows.map { IndexHistoryEntity(it.name, d.toString(), it.close, it.pe) })
-            idxFetched++
-        }
-        log += "Index history: +$idxFetched days (${missingIdx.size - idxFetched} still missing)"
+        val idxFetched =
+            backfillDays(
+                candidates = missingIdx,
+                today = today,
+                targetDays = maxDays * 2, // files are small (~18 KB)
+                holidays = holidays,
+                fetch = nse::indexCloses,
+                onSuccess = { d, rows ->
+                    db.market().upsertIndices(rows.map { IndexHistoryEntity(it.name, d.toString(), it.close, it.pe) })
+                },
+                onError = { d, e -> log += "indices $d: ${e.message}" },
+            )
+        val idxRemaining = (missingIdx.count { it.toString() !in holidays } - idxFetched).coerceAtLeast(0)
+        log += "Index history: +$idxFetched days ($idxRemaining still missing)"
         settings.noDataDates = holidays.filter { LocalDate.parse(it).isAfter(today.minusDays(INDEX_HISTORY_DAYS + 5)) }.toSet()
 
         runCatchingCancellable { nse.fiiDii() }
@@ -129,7 +170,12 @@ class MarketData(
             symbols.mapNotNull { s ->
                 val latest =
                     latestPriceFrom(s, db.market().prices(s, today.minusDays(SEED_LOOKBACK_DAYS).toString())) ?: return@mapNotNull null
-                latest.takeIf { p -> current[s]?.date?.let { it < p.date } ?: true }
+                val existing = current[s]
+                latest.takeIf { p ->
+                    existing == null ||
+                        existing.date < p.date ||
+                        (existing.date == p.date && existing.prevClose == null && p.prevClose != null)
+                }
             }
         if (rows.isNotEmpty()) db.prices().upsertAll(rows)
     }
@@ -148,31 +194,31 @@ class MarketData(
             candidateDates(today.minusDays(PRICE_HISTORY_DAYS), today).filter {
                 it.toString() !in have && it.toString() !in holidays
             }
-        var fetched = 0
         var latestDay: LocalDate? = have.maxOrNull()?.let(LocalDate::parse)
-        for (d in missing.take(maxDays)) {
-            val rows =
-                runCatchingCancellable { nse.bhavcopy(d) }.getOrElse {
-                    log += "bhavcopy $d: ${it.message}"
-                    continue
-                }
-            if (rows == null) {
-                // Only HTTP 404 returns null; past dates without an archive are market holidays.
-                if (d.isBefore(today)) holidays += d.toString()
-                continue
-            }
-            db.withTransaction {
-                db.market().upsertPrices(rows.map { (sym, r) -> PriceHistoryEntity(sym, d.toString(), r.close) })
-                if (latestDay == null || d.isAfter(latestDay)) {
-                    latestDay = d
-                    db.prices().upsertAll(symbols.mapNotNull { s -> rows[s]?.let { PriceEntity(s, d.toString(), it.close, it.prevClose) } })
-                }
-            }
-            fetched++
-        }
+        val fetched =
+            backfillDays(
+                candidates = missing,
+                today = today,
+                targetDays = maxDays,
+                holidays = holidays,
+                fetch = nse::bhavcopy,
+                onSuccess = { d, rows ->
+                    db.withTransaction {
+                        db.market().upsertPrices(rows.map { (sym, r) -> PriceHistoryEntity(sym, d.toString(), r.close) })
+                        if (latestDay == null || d.isAfter(latestDay)) {
+                            latestDay = d
+                            db.prices().upsertAll(
+                                symbols.mapNotNull { s -> rows[s]?.let { PriceEntity(s, d.toString(), it.close, it.prevClose) } },
+                            )
+                        }
+                    }
+                },
+                onError = { d, e -> log += "bhavcopy $d: ${e.message}" },
+            )
         // Stocks added since the last fetched day's file was stored get their latest price from history.
         seedLatest(symbols, today)
-        log += "Price history: +$fetched days (${missing.size - fetched} still missing)"
+        val remaining = (missing.count { it.toString() !in holidays } - fetched).coerceAtLeast(0)
+        log += "Price history: +$fetched days ($remaining still missing)"
 
         return log
     }
