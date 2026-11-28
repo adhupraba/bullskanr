@@ -1,0 +1,274 @@
+name: Release
+
+on:
+  push:
+    tags:
+      - 'v[0-9]*.[0-9]*.[0-9]*'
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: 'Release tag to test, sign, and publish (e.g. v1.0.0)'
+        required: true
+        type: string
+
+permissions:
+  contents: read
+
+concurrency:
+  group: release-${{ github.event_name == 'workflow_dispatch' && inputs.tag || github.ref_name }}
+  cancel-in-progress: false
+
+jobs:
+  verify:
+    name: Validate Version, Changelog & Run All Tests
+    runs-on: ubuntu-latest
+    outputs:
+      tag: ${{ steps.meta.outputs.tag }}
+      version: ${{ steps.meta.outputs.version }}
+      version_code: ${{ steps.meta.outputs.version_code }}
+      prerelease: ${{ steps.meta.outputs.prerelease }}
+
+    steps:
+      - name: Resolve checkout target
+        id: ref
+        env:
+          EVENT_NAME: ${{ github.event_name }}
+          INPUT_TAG: ${{ inputs.tag }}
+          REF_NAME: ${{ github.ref_name }}
+          GITHUB_REF_FULL: ${{ github.ref }}
+        run: |
+          if [[ "$EVENT_NAME" == "workflow_dispatch" ]]; then
+            TAG="${INPUT_TAG#refs/tags/}"
+            if [[ "$TAG" != v* ]]; then
+              echo "::error::Tag input must start with 'v' (e.g. v1.0.0), got '${TAG}'."
+              exit 1
+            fi
+            CHECKOUT_REF="refs/tags/${TAG}"
+          else
+            TAG="$REF_NAME"
+            CHECKOUT_REF="$GITHUB_REF_FULL"
+          fi
+          {
+            echo "tag=${TAG}"
+            echo "checkout_ref=${CHECKOUT_REF}"
+          } >> "$GITHUB_OUTPUT"
+
+      - name: Check out release tag
+        uses: actions/checkout@v6
+        with:
+          ref: ${{ steps.ref.outputs.checkout_ref }}
+
+      - name: Validate tag, gradle.properties version, and CHANGELOG.md
+        id: meta
+        env:
+          TAG: ${{ steps.ref.outputs.tag }}
+        run: |
+          VERSION="$(python3 -c 'import sys; from pathlib import Path; sys.path.insert(0, "scripts"); import changelog; print(changelog.normalize_version(sys.argv[1]))' "$TAG")"
+
+          GRADLE_VERSION_NAME="$(sed -n 's/^APP_VERSION_NAME=\(.*\)$/\1/p' gradle.properties | tr -d '[:space:]')"
+          GRADLE_VERSION_CODE="$(sed -n 's/^APP_VERSION_CODE=\(.*\)$/\1/p' gradle.properties | tr -d '[:space:]')"
+
+          if [[ "$GRADLE_VERSION_NAME" != "$VERSION" ]]; then
+            echo "::error::Tag ${TAG} expects APP_VERSION_NAME=${VERSION} in gradle.properties, found '${GRADLE_VERSION_NAME}'."
+            exit 1
+          fi
+          if ! [[ "$GRADLE_VERSION_CODE" =~ ^[1-9][0-9]*$ ]]; then
+            echo "::error::APP_VERSION_CODE in gradle.properties must be a positive integer, found '${GRADLE_VERSION_CODE}'."
+            exit 1
+          fi
+
+          python3 scripts/changelog.py check "$VERSION"
+
+          PRERELEASE="false"
+          if [[ "$VERSION" == *-* ]]; then
+            PRERELEASE="true"
+          fi
+
+          {
+            echo "tag=${TAG}"
+            echo "version=${VERSION}"
+            echo "version_code=${GRADLE_VERSION_CODE}"
+            echo "prerelease=${PRERELEASE}"
+          } >> "$GITHUB_OUTPUT"
+
+      - name: Set up JDK 25
+        uses: actions/setup-java@v6
+        with:
+          distribution: temurin
+          java-version: '25'
+
+      - name: Set up Android SDK
+        uses: android-actions/setup-android@v4
+
+      - name: Install Android SDK Platform 37.2 & Build Tools
+        run: sdkmanager "platforms;android-37.2" "build-tools;37.0.0"
+
+      - name: Set up Gradle
+        uses: gradle/actions/setup-gradle@v6
+
+      - name: Check formatting (Spotless / ktlint)
+        run: ./gradlew --no-daemon spotlessCheck
+
+      - name: Run release script tests, module unit tests & Android Lint
+        run: |
+          python3 -m unittest discover -s scripts -p "test_*.py" -v
+          ./gradlew --no-daemon :core:test :tools:test :app:testDebugUnitTest :app:lintDebug :app:lintVitalRelease
+
+      - name: Upload test and lint reports
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: release-verify-reports-${{ steps.meta.outputs.tag }}
+          if-no-files-found: ignore
+          path: |
+            */build/test-results/**/*.xml
+            */build/reports/tests/**
+            app/build/reports/lint-results*
+
+  release:
+    name: Build, Verify & Publish Signed APKs
+    needs: verify
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+
+    steps:
+      - name: Check signing secrets
+        env:
+          KEYSTORE_B64: ${{ secrets.SIGNING_KEYSTORE_BASE64 }}
+          STORE_PASS: ${{ secrets.SIGNING_KEYSTORE_PASSWORD }}
+          KEY_ALIAS: ${{ secrets.SIGNING_KEY_ALIAS }}
+          KEY_PASS: ${{ secrets.SIGNING_KEY_PASSWORD }}
+        run: |
+          missing=()
+          [[ -z "$KEYSTORE_B64" ]] && missing+=("SIGNING_KEYSTORE_BASE64")
+          [[ -z "$STORE_PASS" ]] && missing+=("SIGNING_KEYSTORE_PASSWORD")
+          [[ -z "$KEY_ALIAS" ]] && missing+=("SIGNING_KEY_ALIAS")
+          [[ -z "$KEY_PASS" ]] && missing+=("SIGNING_KEY_PASSWORD")
+          if (( ${#missing[@]} > 0 )); then
+            echo "::error::Missing required GitHub Actions repository secrets: ${missing[*]}. Configure them under Settings -> Secrets and variables -> Actions."
+            exit 1
+          fi
+
+      - name: Check out release tag
+        uses: actions/checkout@v6
+        with:
+          ref: refs/tags/${{ needs.verify.outputs.tag }}
+
+      - name: Set up JDK 25
+        uses: actions/setup-java@v6
+        with:
+          distribution: temurin
+          java-version: '25'
+
+      - name: Set up Android SDK
+        uses: android-actions/setup-android@v4
+
+      - name: Install Android SDK Platform 37.2 & Build Tools
+        run: sdkmanager "platforms;android-37.2" "build-tools;37.0.0"
+
+      - name: Set up Gradle
+        uses: gradle/actions/setup-gradle@v6
+
+      - name: Decode release keystore
+        env:
+          SIGNING_KEYSTORE_BASE64: ${{ secrets.SIGNING_KEYSTORE_BASE64 }}
+          SIGNING_KEYSTORE_PASSWORD: ${{ secrets.SIGNING_KEYSTORE_PASSWORD }}
+          SIGNING_KEY_ALIAS: ${{ secrets.SIGNING_KEY_ALIAS }}
+        run: |
+          KS_PATH="${{ runner.temp }}/release-keystore.jks"
+          printf '%s' "$SIGNING_KEYSTORE_BASE64" | tr -d ' \r\n\t' | base64 --decode > "$KS_PATH"
+          chmod 600 "$KS_PATH"
+          keytool -list -keystore "$KS_PATH" -storepass "$SIGNING_KEYSTORE_PASSWORD" -alias "$SIGNING_KEY_ALIAS" >/dev/null
+          echo "SIGNING_KEYSTORE_PATH=${KS_PATH}" >> "$GITHUB_ENV"
+
+      - name: Build signed production split APKs
+        env:
+          SIGNING_KEYSTORE_PASSWORD: ${{ secrets.SIGNING_KEYSTORE_PASSWORD }}
+          SIGNING_KEY_ALIAS: ${{ secrets.SIGNING_KEY_ALIAS }}
+          SIGNING_KEY_PASSWORD: ${{ secrets.SIGNING_KEY_PASSWORD }}
+        run: ./gradlew --no-daemon :app:assembleRelease
+
+      - name: Verify APK signatures, metadata & prepare release assets
+        env:
+          TAG: ${{ needs.verify.outputs.tag }}
+          VERSION: ${{ needs.verify.outputs.version }}
+          VERSION_CODE: ${{ needs.verify.outputs.version_code }}
+        run: |
+          APK_DIR="app/build/outputs/apk/release"
+          ASSETS_DIR="${{ runner.temp }}/release-assets"
+          mkdir -p "$ASSETS_DIR"
+
+          if compgen -G "${APK_DIR}/*-unsigned.apk" >/dev/null; then
+            echo "::error::Unsigned APKs found in ${APK_DIR}; refusing to publish."
+            exit 1
+          fi
+
+          SDK_ROOT="${ANDROID_HOME:-$ANDROID_SDK_ROOT}"
+          APKSIGNER="${SDK_ROOT}/build-tools/37.0.0/apksigner"
+          AAPT2="${SDK_ROOT}/build-tools/37.0.0/aapt2"
+
+          for abi in arm64-v8a x86_64 universal; do
+            SRC="${APK_DIR}/app-${abi}-release.apk"
+            DST="${ASSETS_DIR}/BullSkanr-${TAG}-${abi}.apk"
+            if [[ ! -f "$SRC" ]]; then
+              echo "::error::Expected APK missing: ${SRC}"
+              exit 1
+            fi
+            "$APKSIGNER" verify --print-certs "$SRC"
+            BADGING="$("$AAPT2" dump badging "$SRC")"
+            echo "$BADGING" | grep -q "versionCode='${VERSION_CODE}' versionName='${VERSION}'" || {
+              echo "::error::Badging version mismatch in ${SRC}"
+              exit 1
+            }
+            case "$abi" in
+              arm64-v8a)
+                echo "$BADGING" | grep -qE "^native-code: 'arm64-v8a'\s*$" || { echo "::error::Unexpected ABIs in ${SRC}"; exit 1; }
+                ;;
+              x86_64)
+                echo "$BADGING" | grep -qE "^native-code: 'x86_64'\s*$" || { echo "::error::Unexpected ABIs in ${SRC}"; exit 1; }
+                ;;
+              universal)
+                echo "$BADGING" | grep -qE "^native-code:.*'arm64-v8a'" && echo "$BADGING" | grep -qE "^native-code:.*'x86_64'" || { echo "::error::Unexpected ABIs in ${SRC}"; exit 1; }
+                ;;
+            esac
+            cp "$SRC" "$DST"
+          done
+
+          (
+            cd "$ASSETS_DIR"
+            sha256sum \
+              "BullSkanr-${TAG}-arm64-v8a.apk" \
+              "BullSkanr-${TAG}-x86_64.apk" \
+              "BullSkanr-${TAG}-universal.apk" > "BullSkanr-${TAG}-SHA256SUMS.txt"
+            cat "BullSkanr-${TAG}-SHA256SUMS.txt"
+          )
+
+          python3 scripts/changelog.py extract "$VERSION" \
+            --checksums "${ASSETS_DIR}/BullSkanr-${TAG}-SHA256SUMS.txt" \
+            --out "${{ runner.temp }}/release-notes.md"
+
+      - name: Remove decoded keystore
+        if: always()
+        run: rm -f "${{ runner.temp }}/release-keystore.jks"
+
+      - name: Upload R8 ProGuard mapping artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: release-mapping-${{ needs.verify.outputs.tag }}
+          path: app/build/outputs/mapping/release/mapping.txt
+
+      - name: Publish GitHub Release
+        uses: softprops/action-gh-release@v3
+        with:
+          tag_name: ${{ needs.verify.outputs.tag }}
+          name: BullSkanr ${{ needs.verify.outputs.tag }}
+          body_path: ${{ runner.temp }}/release-notes.md
+          prerelease: ${{ needs.verify.outputs.prerelease == 'true' }}
+          make_latest: ${{ needs.verify.outputs.prerelease == 'true' && 'false' || 'true' }}
+          fail_on_unmatched_files: true
+          files: |
+            ${{ runner.temp }}/release-assets/BullSkanr-${{ needs.verify.outputs.tag }}-arm64-v8a.apk
+            ${{ runner.temp }}/release-assets/BullSkanr-${{ needs.verify.outputs.tag }}-x86_64.apk
+            ${{ runner.temp }}/release-assets/BullSkanr-${{ needs.verify.outputs.tag }}-universal.apk
+            ${{ runner.temp }}/release-assets/BullSkanr-${{ needs.verify.outputs.tag }}-SHA256SUMS.txt

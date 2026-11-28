@@ -21,8 +21,19 @@ scripts/install.sh    # build and install the release APK on the USB-connected p
 ```
 
 Code layout, conventions and rules for contributors and coding agents: [AGENTS.md](AGENTS.md).
+Release history: [CHANGELOG.md](CHANGELOG.md).
 Plans: [docs/IMPROVEMENT_PLAN.md](docs/IMPROVEMENT_PLAN.md), [docs/PORTFOLIO_PLAN.md](docs/PORTFOLIO_PLAN.md).
 Open bugs and security gaps from the full review, worked in batches: [docs/REVIEW_ISSUES.md](docs/REVIEW_ISSUES.md).
+
+## Releases & CI
+
+- **CI ([.github/workflows/ci.yml](.github/workflows/ci.yml))**: runs Spotless/ktlint formatting checks, unit tests across `:core`, `:tools`, and `:app`, Android Lint, and unsigned split release verification on pushes and PRs to `main`.
+- **GitHub Releases ([.github/workflows/release.yml](.github/workflows/release.yml))**: triggered by `v*.*.*` tags (or manual dispatch). It verifies that `APP_VERSION_NAME` in [gradle.properties](gradle.properties) matches the tag, confirms [CHANGELOG.md](CHANGELOG.md) has non-empty release notes for that version, requires formatting, all tests, and lint to pass first, and only then builds, `apksigner`-verifies, and attaches signed `arm64-v8a`, `x86_64`, and `universal` APKs plus `SHA256SUMS.txt` using repository secrets:
+  - `SIGNING_KEYSTORE_BASE64` — base64-encoded release `.jks`/`.keystore` (`base64 -w0 release.jks`)
+  - `SIGNING_KEYSTORE_PASSWORD`
+  - `SIGNING_KEY_ALIAS`
+  - `SIGNING_KEY_PASSWORD`
+- **Preparing a new version**: add notes under `## [Unreleased]` in [CHANGELOG.md](CHANGELOG.md), run `scripts/release.sh <semver>` (updates `CHANGELOG.md`, bumps `gradle.properties`, runs checks, commits, and tags), then push `main` and the `v<semver>` tag.
 
 ## On-device model
 
@@ -37,3 +48,12 @@ Then tap **Rescan** on the Model tab. A file with a catalog name (like the one a
 is checked against the catalog's SHA-256 once, before its first load. Any other file is only used after you select it
 on the Model tab. The GPU backend is fastest; its first load compiles kernels and is slow.
 The Model tab also has optional benchmarks (synthetic fixtures, live headlines, a labelled gold set).
+
+## License
+
+Released under the [MIT License](LICENSE). You can freely use, modify, fork, distribute, and build on this project for personal or commercial purposes.
+
+## License
+
+Released under the [MIT License](LICENSE). You can freely use, modify, fork, distribute, and build on this project for personal or commercial purposes.
+

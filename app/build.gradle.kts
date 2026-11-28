@@ -48,6 +48,20 @@ val releaseSigningProps: Map<String, String>? =
 
 val allowDebugSigning = findProperty("allowDebugSigning")?.toString()?.toBooleanStrictOrNull() == true
 
+val appVersionCode =
+    (findProperty("versionCode") ?: findProperty("APP_VERSION_CODE"))
+        ?.toString()
+        ?.trim()
+        ?.toIntOrNull()
+        ?: throw GradleException("APP_VERSION_CODE must be set to a positive integer in gradle.properties")
+
+val appVersionName =
+    (findProperty("versionName") ?: findProperty("APP_VERSION_NAME"))
+        ?.toString()
+        ?.trim()
+        ?.takeIf { it.isNotEmpty() }
+        ?: throw GradleException("APP_VERSION_NAME must be set in gradle.properties")
+
 android {
     namespace = "dev.bullskanr"
     compileSdk {
@@ -58,8 +72,8 @@ android {
         applicationId = "dev.bullskanr"
         minSdk = 33
         targetSdk = 37
-        versionCode = 1
-        versionName = "1.0.0"
+        versionCode = appVersionCode
+        versionName = appVersionName
     }
 
     androidResources {
