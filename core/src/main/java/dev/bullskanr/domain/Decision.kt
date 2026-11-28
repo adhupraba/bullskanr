@@ -92,35 +92,40 @@ object DecisionEngine {
 
         // In a risk-off market, demand a stronger case before buying.
         val buyBar = t.buy + config.riskOffBuyPenalty * maxOf(0.0, -input.regime)
-        // Every verdict other than Watch/Hold needs enough data behind it, in both directions.
-        val confident = o.confidence >= t.minConfidence
 
         val h = input.holding
         val held = h != null && h.qty > 0
-        val cut = Cutoffs.of(t, buyBar, config.hysteresis, input.previousAction?.takeIf { it.held == held })
+        val previous = input.previousAction?.takeIf { it.held == held }
+        val cut = Cutoffs.of(t, buyBar, config.hysteresis, previous)
+
+        // Every verdict other than Watch/Hold needs enough data behind it, in both directions. The verdict already in
+        // place keeps a band below the bar, so a run that ends with a few stories unread doesn't flip it (SCORE-05).
+        fun confidentFor(a: Action) =
+            o.confidence >= t.minConfidence || (a == previous && o.confidence >= t.minConfidence - config.confidenceHysteresis)
         var action =
             if (!held) {
                 when {
-                    o.score >= cut.buy && confident -> Action.BUY
-                    o.score <= cut.trim && confident -> Action.AVOID
+                    o.score >= cut.buy && confidentFor(Action.BUY) -> Action.BUY
+                    o.score <= cut.trim && confidentFor(Action.AVOID) -> Action.AVOID
                     else -> Action.WATCH
                 }
             } else {
                 when {
-                    o.score <= cut.sell && confident -> Action.SELL
-                    o.score <= cut.trim && confident -> Action.TRIM
-                    o.score >= cut.buy && confident -> Action.ADD
+                    o.score <= cut.sell && confidentFor(Action.SELL) -> Action.SELL
+                    o.score <= cut.trim && confidentFor(Action.TRIM) -> Action.TRIM
+                    o.score >= cut.buy && confidentFor(Action.ADD) -> Action.ADD
                     else -> Action.HOLD
                 }
             }
         if (buyBar > t.buy + 1e-9 && o.score >= t.buy && o.score < cut.buy) {
             notes += "Market is risk-off: waiting for a stronger case before buying"
         }
-        if (!confident && o.score <= cut.trim) {
+        if ((action == Action.HOLD || action == Action.WATCH) && o.score <= cut.trim) {
             notes += "Leaning negative (score %+.2f), but there is too little data to act on yet".format(o.score)
         }
 
         // Don't chase or panic after the market has already priced an event in (long-term holders).
+        var damped = false
         val r = input.reaction
         if (r != null) {
             val what =
@@ -136,7 +141,7 @@ object DecisionEngine {
                     r.eventTitle.take(70),
                 )
             if (input.horizon == Horizon.LONG) {
-                val damped =
+                val calmer =
                     when {
                         r.direction < 0 && action == Action.SELL -> Action.TRIM
                         r.direction < 0 && action == Action.TRIM -> Action.HOLD
@@ -144,9 +149,10 @@ object DecisionEngine {
                         r.direction > 0 && action == Action.ADD -> Action.HOLD
                         else -> action
                     }
-                if (damped != action) {
+                if (calmer != action) {
                     notes += "$what: likely priced in, so not reacting further (long-term horizon)"
-                    action = damped
+                    action = calmer
+                    damped = true
                 } else {
                     notes += what
                 }
@@ -164,14 +170,25 @@ object DecisionEngine {
                 }
                 // A big position is a risk to point out, but only a reason to sell when the stock itself is weakening:
                 // the weight is measured against the holdings entered in this app, often only part of someone's savings.
+                // Like any Trim it needs enough data and keeps a band (SCORE-07), and it never undoes "priced in".
                 if (w >= config.concentrationTrim && action == Action.HOLD) {
-                    if (o.score < 0) {
-                        action = Action.TRIM
-                        notes += "Concentration: %.0f%% of your holdings, and the outlook is weakening".format(w * 100)
-                    } else {
-                        notes +=
-                            "Large position: %.0f%% of your holdings (guideline %.0f%%); not trimming while the outlook isn't negative"
-                                .format(w * 100, config.concentrationTrim * 100)
+                    val weakening = o.score < (if (previous == Action.TRIM) config.hysteresis else 0.0)
+                    when {
+                        weakening && !damped && confidentFor(Action.TRIM) -> {
+                            action = Action.TRIM
+                            notes += "Concentration: %.0f%% of your holdings, and the outlook is weakening".format(w * 100)
+                        }
+
+                        weakening -> {
+                            notes +=
+                                "Large position: %.0f%% of your holdings (guideline %.0f%%)".format(w * 100, config.concentrationTrim * 100)
+                        }
+
+                        else -> {
+                            notes +=
+                                "Large position: %.0f%% of your holdings (guideline %.0f%%); not trimming while the outlook isn't negative"
+                                    .format(w * 100, config.concentrationTrim * 100)
+                        }
                     }
                 }
             }
@@ -207,6 +224,9 @@ object DecisionEngine {
         }
     }
 
+    /** One buy date is stored per holding; shares added later have their own (SCORE-14; lots are in PORTFOLIO_PLAN). */
+    private const val LOTS_CAVEAT = "Based on the first buy date: shares bought later may still be short-term"
+
     /** Listed equity (FY25+ rules): STCG 20% under 12 months, LTCG 12.5% above ₹1.25L/yr. */
     internal fun taxNote(
         h: Holding,
@@ -219,8 +239,8 @@ object DecisionEngine {
         val ltcgOn = bought.plusYears(1).plusDays(1)
         val daysToLtcg = ChronoUnit.DAYS.between(today, ltcgOn)
         return when {
-            daysToLtcg <= 0 -> "Long-term (held $held days): LTCG 12.5% above ₹1.25L exemption"
-            daysToLtcg <= 60 -> "Short-term now (STCG 20%); becomes long-term in $daysToLtcg days, so consider waiting"
+            daysToLtcg <= 0 -> "Long-term (held $held days): LTCG 12.5% above ₹1.25L exemption. $LOTS_CAVEAT"
+            daysToLtcg <= 60 -> "Short-term now (STCG 20%); becomes long-term in $daysToLtcg days, so consider waiting. $LOTS_CAVEAT"
             else -> "Short-term (held $held days): STCG 20%"
         }
     }

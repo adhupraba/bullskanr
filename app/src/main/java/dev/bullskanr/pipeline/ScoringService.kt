@@ -36,6 +36,8 @@ data class ScoredStock(
     val signal: SignalEntity,
     val previousAction: String?,
     val result: SignalResult,
+    /** Scoring config version of the previous verdict, to explain changes that come from new rules. */
+    val previousConfig: String? = null,
 )
 
 /** An event the user should hear about now (breaking macro shock or big company story hitting a holding). */
@@ -71,7 +73,7 @@ class ScoringService(
                 val o = el as? JsonObject ?: return@mapNotNull null
                 val factor = (o["factor"] as? JsonPrimitive)?.content?.let(MacroFactor::fromWire) ?: return@mapNotNull null
                 MacroShock(
-                    publishedAt = story.lastSeen,
+                    publishedAt = story.firstSeen,
                     factor = factor,
                     direction = o["direction"]?.jsonPrimitive?.doubleOrNull ?: return@mapNotNull null,
                     magnitude = o["magnitude"]?.jsonPrimitive?.doubleOrNull ?: return@mapNotNull null,
@@ -91,7 +93,8 @@ class ScoringService(
         now: Long,
     ): MarketSnapshot {
         val prices = db.prices().all().associateBy { it.symbol }
-        val value = db.holdings().all().sumOf { h -> prices[h.symbol]?.close?.let { it * h.qty } ?: 0.0 }
+        // A holding without a price yet counts at its buy price, not as zero, or the others look overweight (SCORE-12).
+        val value = db.holdings().all().sumOf { h -> (prices[h.symbol]?.close ?: h.avgPrice) * h.qty }
         return MarketSnapshot(
             macroShocks = macroShocks(db.stories().macroTaggedSince(now - config.newsWindowDays * day).filter { it.countsInAnalysis() }),
             regime = market.regimeInputs(today),
@@ -151,7 +154,8 @@ class ScoringService(
                         stories =
                             db.stories().forSymbolSince(sym, now - config.newsWindowDays * day).map { s ->
                                 StoryInput(
-                                    s.lastSeen,
+                                    // First sighting: later articles about the same story don't make it new again (SCORE-04).
+                                    s.firstSeen,
                                     s.title,
                                     StoryStore.outletName(s.source),
                                     s.coverage,
@@ -178,7 +182,7 @@ class ScoringService(
                 val r = SignalEngine.compute(snap, mkt, config, today, now)
                 val fresh = toEntity(r, now, prices[sym]?.close)
                 val entity = if (refreshLatest) fresh.copy(id = recent.first().id, createdAt = recent.first().createdAt) else fresh
-                ScoredStock(entity, previous?.action, r)
+                ScoredStock(entity, previous?.action, r, previous?.configVersion)
             }
         db.withTransaction {
             if (refreshLatest) db.signals().updateAll(scored.map { it.signal }) else db.signals().insertAll(scored.map { it.signal })

@@ -49,6 +49,8 @@ data class ScoringConfig(
     val reactionSigma: Double = 2.0,
     /** How far past a threshold the score must move before an existing verdict changes (see DecisionEngine). */
     val hysteresis: Double = 0.05,
+    /** How far below minConfidence an existing verdict that needed it may fall before it changes (see DecisionEngine). */
+    val confidenceHysteresis: Double = 0.05,
     val defaultExposure: Map<String, Double> = emptyMap(),
     val exposures: Map<String, Map<String, Double>> = emptyMap(),
 ) {

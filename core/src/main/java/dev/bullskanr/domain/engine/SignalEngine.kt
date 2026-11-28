@@ -24,6 +24,7 @@ import dev.bullskanr.domain.macro.RegimeScorer
 import dev.bullskanr.domain.outlookOf
 import java.time.Instant
 import java.time.LocalDate
+import java.time.LocalTime
 import java.time.ZoneId
 import kotlin.math.abs
 import kotlin.math.exp
@@ -100,6 +101,10 @@ data class SignalResult(
 object SignalEngine {
     private val IST: ZoneId = ZoneId.of("Asia/Kolkata")
     private const val DAY_MS = 86_400_000L
+    private val MARKET_CLOSE: LocalTime = LocalTime.of(15, 30)
+
+    /** Components about the stock itself; macro and regime are market-wide. */
+    private val STOCK_SPECIFIC = setOf("fundamentals", "news", "insider", "ownership")
 
     fun compute(
         stock: StockSnapshot,
@@ -147,7 +152,11 @@ object SignalEngine {
         val eff = parts.values.map { (c, wt) -> c to wt * c.evidence }
         val totalEff = eff.sumOf { it.second }
         val score = if (totalEff == 0.0) 0.0 else eff.sumOf { it.first.score * it.second } / totalEff
-        val dataConfidence = min(1.0, totalEff / parts.values.sumOf { it.second })
+        // Confidence (the gate on acting) counts evidence about this stock only. Market-wide data shapes the score but
+        // can't make a verdict confident by itself, or one broad sell-off would flip every holding at once (SCORE-01).
+        val stockParts = parts.filterKeys { it in STOCK_SPECIFIC }.values
+        val stockWeight = stockParts.sumOf { it.second }
+        val dataConfidence = if (stockWeight == 0.0) 0.0 else min(1.0, stockParts.sumOf { (c, wt) -> wt * c.evidence } / stockWeight)
         val confidence = dataConfidence * (config.coverageConfidenceFloor + (1 - config.coverageConfidenceFloor) * coverage)
         val outlook = StockOutlook(score, confidence, outlookOf(score))
 
@@ -242,8 +251,11 @@ object SignalEngine {
 
         val prices = stock.priceHistory.sortedBy { it.date }
         if (prices.size < 21) return null
-        val evDate = Instant.ofEpochMilli(ev.at).atZone(IST).toLocalDate()
-        val base = prices.lastOrNull { it.date < evDate } ?: return null
+        val evAt = Instant.ofEpochMilli(ev.at).atZone(IST)
+        val evDate = evAt.toLocalDate()
+        // News after the close can only move the next session, so that day's close is the baseline (SCORE-04).
+        val afterClose = !evAt.toLocalTime().isBefore(MARKET_CLOSE)
+        val base = prices.lastOrNull { if (afterClose) !it.date.isAfter(evDate) else it.date < evDate } ?: return null
         val last = prices.last()
         if (!last.date.isAfter(base.date)) return null
         val move = last.close / base.close - 1

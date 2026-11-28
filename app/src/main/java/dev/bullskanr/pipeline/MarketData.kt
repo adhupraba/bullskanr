@@ -9,6 +9,7 @@ import dev.bullskanr.data.db.PriceEntity
 import dev.bullskanr.data.db.PriceHistoryEntity
 import dev.bullskanr.data.sources.nse.NseClient
 import dev.bullskanr.domain.engine.PricePoint
+import dev.bullskanr.domain.macro.RegimeHistory
 import dev.bullskanr.domain.macro.RegimeInputs
 import dev.bullskanr.domain.runCatchingCancellable
 import java.time.LocalDate
@@ -25,6 +26,9 @@ class MarketData(
     companion object {
         const val NIFTY = "NIFTY 50"
         const val VIX = "INDIA VIX"
+
+        /** Enough FII rows to find five recent trading days; older ones are dropped by [RegimeHistory]. */
+        private const val RECENT_FLOW_ROWS = 10
         const val PRICE_HISTORY_DAYS = 400L
         const val INDEX_HISTORY_DAYS = 400L
     }
@@ -148,16 +152,16 @@ class MarketData(
     ): List<PricePoint> =
         db.market().prices(symbol, today.minusDays(days).toString()).map { PricePoint(LocalDate.parse(it.date), it.close) }
 
+    /** Market mood inputs from stored history; only recent data counts ([RegimeHistory]). */
     suspend fun regimeInputs(today: LocalDate): RegimeInputs {
         val vix = db.market().index(VIX, today.minusDays(30).toString())
         val nifty = db.market().index(NIFTY, today.minusDays(INDEX_HISTORY_DAYS).toString())
-        val fii = db.market().recentFlows("FII", 5)
-        return RegimeInputs(
-            vix = vix.lastOrNull()?.close,
-            vixChange5d = if (vix.size >= 6) vix.last().close / vix[vix.size - 6].close - 1 else null,
-            nifty20dReturn = if (nifty.size >= 21) nifty.last().close / nifty[nifty.size - 21].close - 1 else null,
-            niftyDrawdown = if (nifty.size >= 20) 1 - nifty.last().close / nifty.takeLast(250).maxOf { it.close } else null,
-            fiiNet5dCrore = fii.takeIf { it.isNotEmpty() }?.sumOf { it.netCrore },
+        val fii = db.market().recentFlows("FII", RECENT_FLOW_ROWS)
+        return RegimeHistory.inputs(
+            today,
+            vix = vix.map { LocalDate.parse(it.date) to it.close },
+            nifty = nifty.map { LocalDate.parse(it.date) to it.close },
+            fii = fii.map { LocalDate.parse(it.date) to it.netCrore },
         )
     }
 }

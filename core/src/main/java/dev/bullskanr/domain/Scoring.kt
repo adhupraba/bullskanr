@@ -5,7 +5,6 @@ import java.time.temporal.ChronoUnit
 import kotlin.math.abs
 import kotlin.math.exp
 import kotlin.math.ln
-import kotlin.math.log10
 import kotlin.math.min
 
 /** A component score in −1..1 plus how much evidence backs it (0..1) and human-readable reasons. */
@@ -15,15 +14,15 @@ data class Component(
     val reasons: List<String>,
 )
 
-private fun clamp(
+internal fun clamp(
     x: Double,
     lo: Double = -1.0,
     hi: Double = 1.0,
 ) = x.coerceIn(lo, hi)
 
-private fun crore(rupees: Double) = rupees / 1e7
+internal fun crore(rupees: Double) = rupees / 1e7
 
-private fun fmtCr(rupees: Double): String = "₹%,.0f cr".format(crore(rupees))
+internal fun fmtCr(rupees: Double): String = "₹%,.0f cr".format(crore(rupees))
 
 private fun pct(x: Double) = "%+.1f%%".format(x * 100)
 
@@ -84,10 +83,12 @@ object FundamentalsScorer {
         if ((q0.profit ?: 0.0) < 0) score = clamp(score - 0.5)
 
         val ageDays = ChronoUnit.DAYS.between(q0.periodEnd, today)
+        // Fresh until the next results are due; only then is a company late (SCORE-06).
+        val freshUntil = freshDays(q0.periodEnd)
         val freshness =
             when {
-                ageDays <= 120 -> 1.0
-                ageDays <= 200 -> 0.6
+                ageDays <= freshUntil -> 1.0
+                ageDays <= freshUntil + QUARTER_DAYS -> 0.6
                 else -> 0.3
             }
         val evidence = (parts.sumOf { it.second }) * freshness
@@ -114,10 +115,29 @@ object FundamentalsScorer {
                 if ((q0.profit ?: 0.0) < 0) add("Loss-making quarter")
                 if (pe != null) add("P/E %.1f on TTM EPS ₹%.2f".format(pe, ttmEps))
                 if (qYoY == null) add("No year-ago quarter to compare")
-                if (ageDays > 120) add("Latest results are $ageDays days old")
+                if (ageDays > freshUntil) add("Latest results are $ageDays days old")
             }
         return FundamentalsResult(Component(score, evidence, reasons), q0, ttmEps, pe, revYoY, profitYoY, marginBps)
     }
+
+    /** Grace after the due date for filing delays and our own fetch. */
+    private const val RESULTS_GRACE_DAYS = 5L
+    private const val QUARTER_DAYS = 91L
+
+    /**
+     * Days after [periodEnd] that its results stay the latest a company may have published: until the next quarter's
+     * results are due under SEBI LODR (45 days after quarter end; 60 for the March year-end results) plus a few days.
+     * About 142 days normally, 155 for the December quarter (its successor is the March results).
+     */
+    internal fun freshDays(periodEnd: LocalDate): Long {
+        val next = periodEnd.plusMonths(3).let { it.withDayOfMonth(it.lengthOfMonth()) }
+        val due = next.plusDays(if (next.monthValue == MARCH) ANNUAL_RESULTS_DAYS else QUARTERLY_RESULTS_DAYS)
+        return ChronoUnit.DAYS.between(periodEnd, due) + RESULTS_GRACE_DAYS
+    }
+
+    private const val MARCH = 3
+    private const val QUARTERLY_RESULTS_DAYS = 45L
+    private const val ANNUAL_RESULTS_DAYS = 60L
 
     private fun growth(
         now: Double?,
@@ -188,121 +208,6 @@ object NewsScorer {
                 )
             }
         return Component(score, min(1.0, totalW), reasons.ifEmpty { listOf("Only low-impact news recently") })
-    }
-}
-
-// ───────────────────────────── Insider (SEBI PIT) ─────────────────────────────
-
-data class InsiderTrade(
-    val date: Long,
-    val person: String,
-    val category: String,
-    val mode: String,
-    val securityType: String,
-    val buyValue: Double,
-    val sellValue: Double,
-)
-
-object InsiderScorer {
-    private fun isInsider(category: String): Boolean {
-        val c = category.lowercase()
-        return "promoter" in c || "director" in c || "key managerial" in c || "kmp" in c
-    }
-
-    private fun counts(t: InsiderTrade): Boolean {
-        val m = t.mode.lowercase()
-        if ("esop" in m || "esos" in m || "off market" in m || "inter-se" in m || "gift" in m) return false
-        return t.securityType.contains("equity", ignoreCase = true)
-    }
-
-    fun score(
-        trades: List<InsiderTrade>,
-        nowMillis: Long,
-        windowDays: Int = 180,
-    ): Component {
-        val from = nowMillis - windowDays * 86_400_000L
-        val relevant = trades.filter { it.date >= from && isInsider(it.category) && counts(it) }
-        if (relevant.isEmpty()) return Component(0.0, 0.0, listOf("No open-market insider trades in ${windowDays}d"))
-        val bought = relevant.sumOf { it.buyValue }
-        val sold = relevant.sumOf { it.sellValue }
-        // Insider selling is often for personal liquidity, so it counts half.
-        val net = bought - 0.5 * sold
-        val magnitude = min(1.0, log10(1 + abs(net) / 1e6) / 3.0) // ₹1 cr ≈ 0.35, ₹10 cr ≈ 0.67, ₹100 cr ≈ 1
-        val score = if (net >= 0) magnitude else -magnitude
-        val reasons =
-            buildList {
-                if (bought > 0) add("Insiders bought %s in %dd".format(fmtCr(bought), windowDays))
-                if (sold > 0) add("Insiders sold %s in %dd".format(fmtCr(sold), windowDays))
-                relevant
-                    .filter { "promoter" in it.category.lowercase() && it.buyValue > 0 }
-                    .maxByOrNull { it.buyValue }
-                    ?.let { add("Largest promoter buy: ${it.person} ${fmtCr(it.buyValue)}") }
-            }
-        return Component(score, min(1.0, relevant.size / 3.0), reasons)
-    }
-}
-
-// ───────────────────────────── Ownership (shareholding + pledge) ─────────────────────────────
-
-data class OwnershipPoint(
-    val date: LocalDate,
-    val promoterPct: Double?,
-    val pledgedPctOfPromoter: Double?,
-)
-
-object OwnershipScorer {
-    /**
-     * Evidence only comes from information: a change in promoter holding or a non-zero pledge.
-     * Companies without a promoter group (e.g. HDFC Bank) or with flat, unpledged holdings carry no signal here.
-     */
-    fun score(points: List<OwnershipPoint>): Component {
-        val ps = points.sortedByDescending { it.date }
-        if (ps.isEmpty()) return Component(0.0, 0.0, listOf("No shareholding data"))
-        val prom = ps.mapNotNull { p -> p.promoterPct?.let { p.date to it } }
-        if (prom.isNotEmpty() && prom.all { it.second == 0.0 }) {
-            return Component(0.0, 0.0, listOf("No promoter group (widely held)"))
-        }
-        val reasons = mutableListOf<String>()
-        var score = 0.0
-        var evidence = 0.0
-        if (prom.size >= 2) {
-            val now = prom.first().second
-            val (dOld, old) = prom.last()
-            val delta = now - old
-            score += clamp(delta / 2.0) * 0.6
-            evidence = maxOf(evidence, kotlin.math.min(0.7, kotlin.math.abs(delta) / 1.0))
-            reasons += "Promoter holding %.2f%% (%+.2f pp since %s)".format(now, delta, dOld)
-        } else if (prom.size == 1) {
-            reasons += "Promoter holding %.2f%%".format(prom.first().second)
-        }
-        val pledge = ps.firstNotNullOfOrNull { it.pledgedPctOfPromoter }
-        when {
-            pledge == null -> {}
-
-            pledge >= 50 -> {
-                score -= 0.8
-                evidence = maxOf(evidence, 0.8)
-                reasons +=
-                    "High promoter pledge: %.1f%% of promoter shares".format(pledge)
-            }
-
-            pledge >= 20 -> {
-                score -= 0.4
-                evidence = maxOf(evidence, 0.6)
-                reasons +=
-                    "Promoter pledge %.1f%% of promoter shares".format(pledge)
-            }
-
-            pledge > 0 -> {
-                evidence = maxOf(evidence, 0.2)
-                reasons += "Promoter pledge %.1f%% (low)".format(pledge)
-            }
-
-            else -> {
-                reasons += "No promoter shares pledged"
-            }
-        }
-        return Component(clamp(score), evidence, reasons.ifEmpty { listOf("Ownership stable") })
     }
 }
 

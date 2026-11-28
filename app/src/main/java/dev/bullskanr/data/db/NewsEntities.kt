@@ -31,6 +31,9 @@ data class ItemEntity(
 /** Shared fields needed to parse macro shocks from either a full [StoryEntity] or a [StorySummary] projection. */
 interface MacroStoryFields {
     val factorsJson: String?
+
+    /** When the story first appeared: its news decays from here, not from the latest article about it (SCORE-04). */
+    val firstSeen: Long
     val lastSeen: Long
     val credibility: Double?
     val indiaRelevance: Double?
@@ -55,7 +58,7 @@ data class StoryEntity(
     val url: String,
     override val source: String,
     val sourceTier: Double,
-    val firstSeen: Long,
+    override val firstSeen: Long,
     override val lastSeen: Long,
     val coverage: Int = 1,
     /** Distinct source names, " · " separated. */

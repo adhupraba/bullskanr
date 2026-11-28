@@ -40,3 +40,26 @@ articles about one move (an RBI hike) counted several times, so on a busy news d
 sector exposures stopped mattering (on the phone, 6 of 7 stocks sat at the cap). Now each force counts once: its
 move is the reliability-weighted average of its reports, and its strength comes from the most reliable report. One
 report per force scores exactly as before. Not backtested (no macro history); the weight is unchanged.
+
+## Review fixes (config v4-review-fixes, 28 Nov 2026)
+
+Batch 6 of `docs/REVIEW_ISSUES.md`. Combined-score rank IC, 1 / 3 / 6 months (t in brackets):
+
+| Config | 1 month | 3 months | 6 months |
+|---|---|---|---|
+| v3-news-trust (before) | 0.026 (1.86) | 0.048 (3.19) | 0.062 (3.17) |
+| v4-review-fixes | 0.027 (1.96) | 0.047 (3.09) | 0.055 (2.86) |
+
+Two review fixes were adjusted after testing them here:
+
+- **Ownership change (SCORE-02).** Year on year, as the review suggested, turned the ownership component negative
+  (6-month IC −0.036, t −2.1). Comparing with about two years back (the 8 quarters the app keeps; anything older
+  than 27 months is ignored) keeps most of the signal: 6-month IC +0.024 (t 2.0). The old rule compared with the oldest
+  row ever stored (IC +0.045 here, where history goes back years), which also scored a sale from years ago for ever.
+- **Insider modes (SCORE-08).** Market Purchase / Market Sale only left insider data on 9 of 25 dates and a negative
+  IC. NSE files many trades with mode "Others" or "-": counting those as market trades restores the signal (6-month
+  IC +0.049 over 19 dates). Pledges, ESOPs, preferential allotments, conversions, gifts, transfers and mergers stay out;
+  adding preferential/conversion/rights back did not help.
+
+The rest of the 6-month gap is the bounded ownership window. News and macro are not in the backtest, so the news-trust
+rule (v3) and the news date fix are not measured here.

@@ -106,7 +106,7 @@ data class StorySummary(
     val url: String,
     override val source: String,
     val sourceTier: Double,
-    val firstSeen: Long,
+    override val firstSeen: Long,
     override val lastSeen: Long,
     val coverage: Int,
     val sentiment: Double?,

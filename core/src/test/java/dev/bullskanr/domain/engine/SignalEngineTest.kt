@@ -7,6 +7,8 @@ import dev.bullskanr.domain.Holding
 import dev.bullskanr.domain.InsiderTrade
 import dev.bullskanr.domain.OwnershipPoint
 import dev.bullskanr.domain.QuarterFacts
+import dev.bullskanr.domain.Reaction
+import dev.bullskanr.domain.TaggedNews
 import dev.bullskanr.domain.TestConfig
 import dev.bullskanr.domain.macro.MacroFactor
 import dev.bullskanr.domain.macro.MacroShock
@@ -19,6 +21,7 @@ import kotlin.math.sin
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertNotNull
+import kotlin.test.assertNull
 import kotlin.test.assertTrue
 import kotlin.test.fail
 
@@ -221,6 +224,77 @@ class SignalEngineTest {
             return
         }
         assertEquals(f.readText(), actual, "Signal output changed. If intended, re-run with -Dsnapshots.update=true and review the diff.")
+    }
+
+    @Test fun `SCORE-01 market-wide data alone never makes a swing holding a Sell`() {
+        val selloff =
+            MarketSnapshot(
+                macroShocks =
+                    listOf(
+                        MacroShock(
+                            now - 3_600_000L,
+                            MacroFactor.GLOBAL_RISK_OFF,
+                            1.0,
+                            0.9,
+                            0.9,
+                            1.0,
+                            Persistence.LASTING,
+                            emptyList(),
+                            "Global sell-off",
+                            "Reuters",
+                        ),
+                    ),
+                regime =
+                    RegimeInputs(
+                        vix = 26.0,
+                        vixChange5d = 0.3,
+                        nifty20dReturn = -0.08,
+                        niftyDrawdown = 0.12,
+                        fiiNet5dCrore = -18_000.0,
+                    ),
+                portfolioValue = 100_000.0,
+            )
+        val bare =
+            StockSnapshot(
+                "XYZ",
+                "BANK",
+                Horizon.SWING,
+                Holding(10.0, 1000.0, null),
+                900.0,
+                prices(900.0, 0.0),
+                emptyList(),
+                emptyList(),
+                emptyList(),
+                emptyList(),
+            )
+        val r = SignalEngine.compute(bare, selloff, config, today, now)
+        assertTrue(r.outlook.score < config.swing.thresholds.sell, "the market alone does point down: ${r.outlook.score}")
+        assertEquals(0.0, r.outlook.confidence)
+        assertEquals(Action.HOLD, r.decision.action)
+    }
+
+    @Test fun `SCORE-04 news after the close is measured from that day's close`() {
+        val newsDay = today.minusDays(2)
+        // Flat, then the price jumps on the news day itself, before the news came out after the close.
+        val history =
+            (0 until 70).map { i ->
+                val d = newsDay.plusDays(1).minusDays(69L - i)
+                PricePoint(d, if (d.isBefore(newsDay)) 100.0 else 108.0)
+            }
+        val snap = StockSnapshot("XYZ", "IT", Horizon.LONG, null, 108.0, history, emptyList(), emptyList(), emptyList(), emptyList())
+        val quiet = MarketSnapshot(emptyList(), RegimeInputs(), 0.0)
+
+        fun reactionAt(hour: Int): Reaction? {
+            val at =
+                newsDay
+                    .atTime(hour, 0)
+                    .atZone(ZoneId.of("Asia/Kolkata"))
+                    .toInstant()
+                    .toEpochMilli()
+            return SignalEngine.reactionCheck(snap, quiet, config, listOf(TaggedNews(at, 1.0, 0.9, 0.9, "Q2 beat", "Reuters")), now)
+        }
+        assertNotNull(reactionAt(10), "during the session, the day's jump is the reaction")
+        assertNull(reactionAt(16), "after the close, the jump came before the news")
     }
 
     @Test fun `a story that doesn't count yet moves neither the score nor news coverage`() {

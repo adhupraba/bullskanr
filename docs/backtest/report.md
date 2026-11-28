@@ -8,10 +8,10 @@ Rank IC = Spearman correlation between the signal and the next-period return in 
 
 | Signal | mean IC | t-stat | dates | % dates IC>0 | top-minus-bottom quintile |
 |---|---|---|---|---|---|
-| **combined score** | 0.026 | 1.86 | 35 | 63% | +0.79% |
+| **combined score** | 0.027 | 1.96 | 35 | 63% | +0.70% |
 | component: fundamentals | 0.010 | 0.57 | 35 | 57% | +0.63% |
-| component: insider | -0.024 | -0.55 | 25 | 40% | +0.17% |
-| component: ownership | 0.021 | 0.98 | 35 | 54% | -0.07% |
+| component: insider | -0.055 | -0.88 | 19 | 32% | NaN% |
+| component: ownership | 0.018 | 0.92 | 35 | 57% | +0.11% |
 | component: regime | NaN | NaN | 0 | NaN% | -0.53% |
 | feature: earnings_trend_pos | 0.007 | 0.60 | 35 | 66% | -0.70% |
 | feature: low_vol_60 | -0.032 | -0.96 | 35 | 37% | -1.32% |
@@ -26,32 +26,32 @@ Rank IC = Spearman correlation between the signal and the next-period return in 
 
 | Score quintile | Q1 (lowest) | Q2 | Q3 | Q4 | Q5 (highest) |
 |---|---|---|---|---|---|
-| mean excess | +0.61% | +0.47% | +0.55% | +0.72% | +1.30% |
+| mean excess | +0.60% | +0.54% | +0.44% | +0.74% | +1.34% |
 
 | Avoid driven by | n | mean excess | hit rate |
 |---|---|---|---|
-| loss-making latest quarter | 100 | +2.21% | 56% |
-| weak growth, profitable (fundamentals < -0.25) | 677 | +0.21% | 49% |
-| promoter pledge (ownership <= -0.4) | 321 | +0.10% | 48% |
-| insider net selling | 59 | -0.70% | 37% |
-| falling promoter holding | 163 | +0.15% | 51% |
-| one negative source only | 321 | +0.84% | 53% |
-| two or more negative sources | 500 | +0.36% | 48% |
+| loss-making latest quarter | 117 | +2.36% | 58% |
+| weak growth, profitable (fundamentals < -0.25) | 826 | +0.19% | 50% |
+| promoter pledge (ownership <= -0.4) | 320 | +0.51% | 49% |
+| insider net selling | 56 | -0.05% | 41% |
+| falling promoter holding | 184 | +0.20% | 52% |
+| one negative source only | 445 | +0.62% | 53% |
+| two or more negative sources | 535 | +0.52% | 49% |
 
 | Action | n | mean excess return | hit rate (excess > 0) |
 |---|---|---|---|
-| AVOID | 821 | +0.55% | 50% |
-| BUY | 2139 | +0.71% | 51% |
-| WATCH | 3495 | +0.73% | 51% |
+| AVOID | 980 | +0.56% | 51% |
+| BUY | 2621 | +0.89% | 52% |
+| WATCH | 2854 | +0.58% | 51% |
 
 ## Horizon 63 trading days
 
 | Signal | mean IC | t-stat | dates | % dates IC>0 | top-minus-bottom quintile |
 |---|---|---|---|---|---|
-| **combined score** | 0.048 | 3.19 | 33 | 76% | +2.62% |
+| **combined score** | 0.047 | 3.09 | 33 | 76% | +2.40% |
 | component: fundamentals | 0.029 | 1.53 | 33 | 70% | +1.53% |
-| component: insider | 0.005 | 0.12 | 25 | 48% | +4.03% |
-| component: ownership | 0.039 | 2.19 | 33 | 61% | +0.79% |
+| component: insider | -0.018 | -0.36 | 19 | 42% | NaN% |
+| component: ownership | 0.036 | 1.96 | 33 | 61% | +1.48% |
 | component: regime | NaN | NaN | 0 | NaN% | -1.55% |
 | feature: earnings_trend_pos | -0.013 | -0.95 | 33 | 42% | -1.88% |
 | feature: low_vol_60 | -0.015 | -0.41 | 33 | 48% | -2.66% |
@@ -66,32 +66,32 @@ Rank IC = Spearman correlation between the signal and the next-period return in 
 
 | Score quintile | Q1 (lowest) | Q2 | Q3 | Q4 | Q5 (highest) |
 |---|---|---|---|---|---|
-| mean excess | +1.77% | +1.24% | +1.50% | +1.79% | +4.39% |
+| mean excess | +1.75% | +1.39% | +1.44% | +2.05% | +4.06% |
 
 | Avoid driven by | n | mean excess | hit rate |
 |---|---|---|---|
-| loss-making latest quarter | 88 | +7.90% | 65% |
-| weak growth, profitable (fundamentals < -0.25) | 637 | +1.66% | 50% |
-| promoter pledge (ownership <= -0.4) | 296 | +2.82% | 53% |
-| insider net selling | 59 | -1.14% | 37% |
-| falling promoter holding | 153 | -0.34% | 52% |
-| one negative source only | 308 | +3.26% | 50% |
-| two or more negative sources | 458 | +1.96% | 52% |
+| loss-making latest quarter | 105 | +7.57% | 66% |
+| weak growth, profitable (fundamentals < -0.25) | 784 | +1.54% | 50% |
+| promoter pledge (ownership <= -0.4) | 299 | +3.41% | 56% |
+| insider net selling | 56 | -0.23% | 39% |
+| falling promoter holding | 179 | +1.04% | 58% |
+| one negative source only | 430 | +2.15% | 48% |
+| two or more negative sources | 494 | +2.70% | 55% |
 
 | Action | n | mean excess return | hit rate (excess > 0) |
 |---|---|---|---|
-| AVOID | 766 | +2.49% | 51% |
-| BUY | 1959 | +2.88% | 54% |
-| WATCH | 3333 | +1.53% | 51% |
+| AVOID | 924 | +2.45% | 52% |
+| BUY | 2431 | +2.89% | 54% |
+| WATCH | 2703 | +1.25% | 50% |
 
 ## Horizon 126 trading days
 
 | Signal | mean IC | t-stat | dates | % dates IC>0 | top-minus-bottom quintile |
 |---|---|---|---|---|---|
-| **combined score** | 0.062 | 3.17 | 30 | 70% | +4.02% |
+| **combined score** | 0.055 | 2.86 | 30 | 70% | +3.64% |
 | component: fundamentals | 0.041 | 2.08 | 30 | 63% | +2.08% |
-| component: insider | 0.064 | 2.15 | 25 | 64% | +11.09% |
-| component: ownership | 0.045 | 3.74 | 30 | 80% | +1.75% |
+| component: insider | 0.049 | 1.29 | 19 | 63% | NaN% |
+| component: ownership | 0.024 | 2.03 | 30 | 60% | +1.32% |
 | component: regime | NaN | NaN | 0 | NaN% | -3.01% |
 | feature: earnings_trend_pos | -0.041 | -3.61 | 30 | 27% | -2.59% |
 | feature: low_vol_60 | -0.004 | -0.11 | 30 | 57% | -4.98% |
@@ -106,23 +106,23 @@ Rank IC = Spearman correlation between the signal and the next-period return in 
 
 | Score quintile | Q1 (lowest) | Q2 | Q3 | Q4 | Q5 (highest) |
 |---|---|---|---|---|---|
-| mean excess | +3.84% | +0.99% | +2.16% | +3.63% | +7.76% |
+| mean excess | +3.94% | +1.08% | +1.84% | +4.06% | +7.45% |
 
 | Avoid driven by | n | mean excess | hit rate |
 |---|---|---|---|
-| loss-making latest quarter | 75 | +17.52% | 68% |
-| weak growth, profitable (fundamentals < -0.25) | 588 | +3.49% | 53% |
-| promoter pledge (ownership <= -0.4) | 264 | +5.30% | 55% |
-| insider net selling | 59 | -5.75% | 42% |
-| falling promoter holding | 142 | -0.52% | 51% |
-| one negative source only | 277 | +7.23% | 56% |
-| two or more negative sources | 423 | +3.66% | 53% |
+| loss-making latest quarter | 91 | +16.07% | 67% |
+| weak growth, profitable (fundamentals < -0.25) | 727 | +2.55% | 52% |
+| promoter pledge (ownership <= -0.4) | 271 | +4.75% | 55% |
+| insider net selling | 56 | -5.66% | 41% |
+| falling promoter holding | 173 | +1.91% | 58% |
+| one negative source only | 387 | +4.28% | 52% |
+| two or more negative sources | 465 | +3.98% | 54% |
 
 | Action | n | mean excess return | hit rate (excess > 0) |
 |---|---|---|---|
-| AVOID | 700 | +5.08% | 54% |
-| BUY | 1710 | +5.81% | 56% |
-| WATCH | 3058 | +2.11% | 50% |
+| AVOID | 852 | +4.11% | 53% |
+| BUY | 2131 | +5.72% | 55% |
+| WATCH | 2485 | +1.71% | 49% |
 
 
-Config: v1-decision-rules
+Config: v4-review-fixes

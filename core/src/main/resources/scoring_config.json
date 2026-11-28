@@ -1,6 +1,6 @@
 {
-  "version": "v3-news-trust",
-  "note": "Hand-set priors (2026-11-26) for weights and thresholds; v1 (2026-11-28) changed decision rules only: hysteresis band, every non-neutral verdict needs minConfidence, concentration trims only when the outlook is negative. v2 (2026-11-28) counts each macro force once (reports averaged) instead of summing every story. v3 (2026-11-28) a story only an unknown or low-tier outlet carries counts only once a second outlet carries it; credibility is capped by source tier. Replace weights with walk-forward-tuned values from the backtest (Phase 4). Positive exposure = stock benefits when the factor moves in its + direction.",
+  "version": "v4-review-fixes",
+  "note": "Hand-set priors (2026-11-26) for weights and thresholds; v1 (2026-11-28) changed decision rules only: hysteresis band, every non-neutral verdict needs minConfidence, concentration trims only when the outlook is negative. v2 (2026-11-28) counts each macro force once (reports averaged) instead of summing every story. v3 (2026-11-28) a story only an unknown or low-tier outlet carries counts only once a second outlet carries it; credibility is capped by source tier. v4 (2026-11-28) review fixes: confidence comes from stock-specific evidence only (macro and regime still shape the score), a confidence band keeps a verdict that needed it, the concentration Trim needs confidence, keeps a band and never undoes 'priced in', ownership change is measured over about two years (8 quarters) with only a current pledge, results stay fresh until the next ones are due, insider trades are open-market only, news decays from when it was first seen. Replace weights with walk-forward-tuned values from the backtest (Phase 4). Positive exposure = stock benefits when the factor moves in its + direction.",
   "long": {
     "weights": { "fundamentals": 0.35, "news": 0.25, "insider": 0.12, "ownership": 0.12, "macro": 0.10, "regime": 0.06 },
     "newsHalfLifeDays": 10.0,
@@ -23,6 +23,7 @@
   "riskOffBuyPenalty": 0.10,
   "reactionSigma": 2.0,
   "hysteresis": 0.05,
+  "confidenceHysteresis": 0.05,
   "defaultExposure": {
     "global_risk_off": -0.3, "war_conflict": -0.2, "fii_flows": 0.2
   },

@@ -91,7 +91,17 @@ object StoryClusterer {
             "via",
         )
 
-    /** Light normalisation: lowercase, strip punctuation, drop stop words, crude plural/tense stemming. */
+    /** [stop] as the stemmer leaves it, so "shares" → "share" and "says" → "say" are dropped too (SCORE-03). */
+    private val stemmedStop by lazy { stop.map(::stem).toSet() }
+
+    /**
+     * Words that mark a forecast rather than the event itself: "Q2 results preview: profit seen rising" is not the
+     * same story as "Q2 results: profit rises 20%", however many words they share (stemmed forms).
+     */
+    private val expectation =
+        setOf("preview", "expect", "expectation", "estimate", "estimat", "forecast", "poll", "seen", "ahead", "likely")
+
+    /** Light normalisation: lowercase, strip punctuation, drop stop words (before and after stemming), crude stemming. */
     fun tokens(
         text: String,
         exclude: Set<String> = emptySet(),
@@ -101,20 +111,26 @@ object StoryClusterer {
             .replace(Regex("[’'`]s\\b"), "")
             .split(Regex("[^\\p{L}\\p{N}]+"))
             .asSequence()
-            .filter { it.isNotBlank() }
+            .filter { it.isNotBlank() && it !in stop }
             .map(::stem)
-            .filter { it.length >= 2 && it !in stop && it !in exclude }
+            .filter { it.length >= 2 && it !in stop && it !in stemmedStop && it !in exclude }
             .toSet()
 
-    private fun stem(w: String): String =
+    /**
+     * Crude plural/tense stemming, the same for every word: "es" is only dropped after s, x, z, ch and sh ("taxes",
+     * "matches"), so "prices" → "price" like "price", not "pric".
+     */
+    internal fun stem(w: String): String =
         when {
             w.length > 5 && w.endsWith("ing") -> w.dropLast(3)
             w.length > 4 && w.endsWith("ies") -> w.dropLast(3) + "y"
-            w.length > 4 && w.endsWith("es") && !w.endsWith("ses") -> w.dropLast(2)
+            w.length > 4 && esPlural.any { w.endsWith(it) } -> w.dropLast(2)
             w.length > 4 && w.endsWith("ed") -> w.dropLast(2)
-            w.length > 3 && w.endsWith("s") && !w.endsWith("ss") -> w.dropLast(1)
+            w.length > 3 && w.endsWith("s") && !w.endsWith("ss") && !w.endsWith("us") && !w.endsWith("is") -> w.dropLast(1)
             else -> w
         }
+
+    private val esPlural = listOf("sses", "xes", "zes", "ches", "shes")
 
     /** Tokens of the company's name/aliases, removed before comparing headlines of that stock. */
     fun companyTokens(names: List<String>): Set<String> = names.flatMap { tokens(it) }.toSet()
@@ -124,6 +140,8 @@ object StoryClusterer {
         b: Set<String>,
     ): Boolean {
         if (a.isEmpty() || b.isEmpty()) return false
+        // A forecast and the event it forecasts are different stories.
+        if (a.any { it in expectation } != b.any { it in expectation }) return false
         val shared = a.count { it in b }
         if (shared < MIN_SHARED) return false
         return shared.toDouble() / min(a.size, b.size) >= MIN_OVERLAP
@@ -136,7 +154,8 @@ object TagPriority {
         Regex(
             "\\b(result|results|profit|loss|revenue|earnings|q[1-4]|order|contract|acqui|merger|demerger|stake|sebi|" +
                 "pledge|upgrade|downgrade|target|guidance|outlook|buyback|dividend|bonus|split|promoter|resign|appoint|" +
-                "fraud|probe|raid|default|penalty|ban|tariff|sanction|war|attack|rbi|repo|rate cut|rate hike|budget|gst|" +
+                "fraud|probe|raid|default|penalty|ban(s|ned)?\\b|tariff|sanction|war(s)?\\b|attack|" +
+                "rbi|repo|rate cut|rate hike|budget|gst|" +
                 "fda|warning letter|recall|strike|shutdown|fire|explosion|block deal|bulk deal|qip|rights issue|ofs)",
             RegexOption.IGNORE_CASE,
         )
@@ -147,6 +166,9 @@ object TagPriority {
                 "\\b(call|put)s?\\b.*\\bstrike\\b|technical (view|analysis)|stocks? to (buy|watch)|top gainers|top losers)",
             RegexOption.IGNORE_CASE,
         )
+
+    /** True when [title] names an event (results, order, SEBI action…) rather than narrating a price move. */
+    fun namesEvent(title: String): Boolean = !narration.containsMatchIn(title) && eventWords.containsMatchIn(title)
 
     fun eventBoost(title: String): Double =
         when {
@@ -175,12 +197,15 @@ object TagPriority {
 
 /** Headlines that justify an out-of-schedule check (hourly watcher). */
 object WatchWords {
+    /** Whole words only (SCORE-10): "ban" must not match "Bank", "war" not "warrants", "coup" not "coupon". */
     private val re =
         Regex(
-            "\\b(war|attack|missile|(air|drone|military|missile) strikes?|invasion|sanction|tariff|embargo|ban|blockade|" +
-                "terror|coup|ceasefire|" +
-                "emergency|rate (cut|hike)|repo rate|crash|plunge|circuit breaker|fraud|raid|default|insolven|bankrupt|" +
-                "sebi (order|bars|bans)|downgrade|recall|warning letter|explosion|shutdown|resign)",
+            "\\b(wars?|attacks?|missiles?|(air|drone|military|missile) strikes?|invasions?|sanctions?|tariffs?|embargo(es)?|" +
+                "bans?|banned|blockades?|terror\\w*|coups?|ceasefire|" +
+                "emergency|rate (cut|hike)s?|repo rate|crash(es|ed)?|plunges?|plunged|circuit breakers?|frauds?|raids?|raided|" +
+                "defaults?|defaulted|insolven(cy|t)|bankrupt(cy)?|" +
+                "sebi (order|bars|bans)|downgrades?|downgraded|recalls?|recalled|warning letters?|explosions?|shutdowns?|" +
+                "resigns?|resigned|resignation)\\b",
             RegexOption.IGNORE_CASE,
         )
 

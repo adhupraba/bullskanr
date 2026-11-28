@@ -331,6 +331,40 @@ class StoryStoreTest {
         }
 
     @Test
+    fun `SCORE-03 a read story is read again when an item naming the event joins it`() =
+        runBlocking {
+            val ops = FakeStoryStoreOps()
+            ops.seedStory(
+                storyEntity(
+                    id = "chatter",
+                    title = "TCS bags massive European cloud migration deal",
+                    body = "Chatter",
+                    url = "https://example.com/chatter",
+                    source = "Reuters",
+                    publishedAt = baseNow - 5_000L,
+                    taggedAt = baseNow - 4_000L,
+                ).copy(sentiment = 0.2, materiality = 0.3, tagAttempts = 1),
+            )
+            ops.seedItem(
+                orphanItem(
+                    id = "event",
+                    source = "Business Standard",
+                    title = "TCS wins massive European cloud migration contract",
+                    body = "Contract details",
+                    publishedAt = baseNow - 1_000L,
+                ),
+            )
+            StoryStore(ops, clock = { baseNow }).ingest("TCS", ItemKind.NEWS, emptyList(), excludeTokens, namesCompany, baseNow)
+            val story = ops.stories.getValue("chatter")
+            assertEquals("TCS wins massive European cloud migration contract", story.title)
+            assertEquals("Contract details", story.body)
+            assertNull(story.taggedAt)
+            assertNull(story.sentiment)
+            assertEquals(0, story.tagAttempts)
+            assertEquals(2, story.coverage)
+        }
+
+    @Test
     fun `transaction rolls back items and stories when clustering throws mid-ingest`() =
         runBlocking {
             val ops = FakeStoryStoreOps()

@@ -10,6 +10,7 @@ import dev.bullskanr.domain.AnnouncementRules
 import dev.bullskanr.domain.SafeUrls
 import dev.bullskanr.domain.news.SourceTier
 import dev.bullskanr.domain.news.StoryClusterer
+import dev.bullskanr.domain.news.TagPriority
 import java.security.MessageDigest
 import kotlin.math.abs
 
@@ -193,7 +194,7 @@ class StoryStore internal constructor(
                     val updated = mergeIntoStory(match, item, safeUrl, tokens, tier, namesCompany(matchTitle))
                     ops.upsertStory(updated)
                     // Already read, and a second outlet now carries it: from now on it counts, so its alert is due now.
-                    if (match.taggedAt != null && !match.countsInAnalysis() && updated.countsInAnalysis()) nowCounting += match.id
+                    if (updated.taggedAt != null && !match.countsInAnalysis() && updated.countsInAnalysis()) nowCounting += match.id
                     ops.setStory(item.id, match.id)
                     candidates[candidates.indexOf(match)] = updated
                 } else {
@@ -253,6 +254,20 @@ class StoryStore internal constructor(
                 sources = if (newSource) (match.sources + SOURCE_SEPARATOR + outlet) else match.sources,
                 namesCompany = match.namesCompany || mentionsCompany,
             )
+        // A story already read as chatter ("shares jump 12%") that now gets an item naming the event itself ("Q2
+        // profit rises 20%") is read again from that item; otherwise the event never reaches the score (SCORE-03).
+        if (match.taggedAt != null && TagPriority.namesEvent(item.title) && !TagPriority.namesEvent(match.title)) {
+            return unread(
+                merged.copy(
+                    title = item.title,
+                    body = item.body,
+                    url = safeUrl,
+                    source = item.source,
+                    sourceTier = tier,
+                    tokens = tokens.joinToString(" "),
+                ),
+            )
+        }
         // Prefer the best source as the representative, but never swap text after it has been read.
         return if (tier > match.sourceTier && match.taggedAt == null) {
             merged.copy(
@@ -267,6 +282,23 @@ class StoryStore internal constructor(
             merged
         }
     }
+
+    /** [s] with its model reading cleared, so the next run reads it again. */
+    private fun unread(s: StoryEntity) =
+        s.copy(
+            sentiment = null,
+            materiality = null,
+            eventType = null,
+            credibility = null,
+            factorsJson = null,
+            persistence = null,
+            indiaRelevance = null,
+            taggedAt = null,
+            taggedBy = null,
+            tagError = null,
+            tagAttempts = 0,
+            taggedModel = null,
+        )
 
     private fun buildNewStory(
         item: ItemEntity,

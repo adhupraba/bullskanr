@@ -230,6 +230,16 @@ class AnalysisPipeline(
                 }.map { SignalChange(it.signal.symbol, it.previousAction, it.signal.action) }
         val signals = scored.associate { it.signal.symbol to it.signal.action }
         log.note("Signals: $signals")
+        // New scoring rules change verdicts by themselves; say so, so the changes in this run make sense.
+        scored
+            .firstNotNullOfOrNull { s ->
+                s.previousConfig?.takeIf { it.isNotEmpty() && it != s.signal.configVersion }?.let {
+                    it to
+                        s.signal.configVersion
+                }
+            }?.let { (old, new) ->
+                log.note("Scoring rules updated ($old → $new): some verdict changes in this run come from the new rules")
+            }
         return RunReport(
             mode = mode,
             stocks = stocks.size,

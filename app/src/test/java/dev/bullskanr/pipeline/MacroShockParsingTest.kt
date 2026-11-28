@@ -105,4 +105,9 @@ class MacroShockParsingTest {
         assertEquals(1, shocks.size)
         assertEquals(MacroFactor.FII_FLOWS, shocks.single().factor)
     }
+
+    @Test fun `SCORE-04 a market story decays from when it was first seen`() {
+        val story = entity("""[{"factor":"crude_oil","direction":1.0,"magnitude":0.8}]""").copy(firstSeen = ts - 2 * 86_400_000L)
+        assertEquals(ts - 2 * 86_400_000L, ScoringService.parseMacroShocks(story).single().publishedAt)
+    }
 }

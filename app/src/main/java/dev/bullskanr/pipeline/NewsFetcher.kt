@@ -109,8 +109,10 @@ class NewsFetcher(
             for ((i, stock) in stocks.withIndex()) {
                 val sym = stock.symbol
                 progress("[${i + 1}/${stocks.size}] $sym: news${if (includeFilings) " & filings" else ""}")
-                val matcher = CompanyMatcher(sym, stock.name, stock.aliases.split(','))
-                val query = CompanyMatcher.shortName(stock.name)
+                // Other tracked names count as longer names: "Bank of India" inside "State Bank of India" is SBI's news.
+                val others = stocks.filter { it.symbol != sym }.map { it.name }
+                val matcher = CompanyMatcher(sym, stock.name, stock.aliases.split(','), others)
+                val query = CompanyMatcher.searchQuery(stock.name, sym)
                 val exclude = StoryClusterer.companyTokens(listOf(stock.name, query, sym) + stock.aliases.split(','))
                 val names: (String) -> Boolean = { matcher.matches(it) }
 
@@ -124,7 +126,12 @@ class NewsFetcher(
                         created += r.newStoryIds
                     }
                 }
-                val news = companyNews.getValue(sym).await() + outlet.filter { matcher.matches(it.title + " " + it.body.take(300)) }
+                // Search results are checked like outlet headlines: a search for a name also returns news that only
+                // mentions the words (SCORE-09).
+                val news =
+                    (companyNews.getValue(sym).await() + outlet).filter {
+                        matcher.matches(it.title + " " + it.body.take(MATCH_BODY_CHARS))
+                    }
                 val r = store.ingest(sym, ItemKind.NEWS, news.mapNotNull { toEntry(it, now) }, exclude, names, now)
                 newItems += r.newItems
                 created += r.newStoryIds
@@ -157,7 +164,7 @@ class NewsFetcher(
         newsDataKey: String,
     ): List<RawNews> {
         val sym = stock.symbol
-        val query = CompanyMatcher.shortName(stock.name)
+        val query = CompanyMatcher.searchQuery(stock.name, sym)
         val news = mutableListOf<RawNews>()
         log.attempt("$sym Google News") { news += GoogleNews.search(query) }
         if (marketauxKey.isNotBlank()) {
@@ -195,6 +202,9 @@ class NewsFetcher(
 
         /** Concurrent web searches; enough to overlap network waits without hammering Google News. */
         private const val PARALLEL_SEARCHES = 4
+
+        /** How much of an item's text the company matcher reads besides the title. */
+        private const val MATCH_BODY_CHARS = 300
 
         /** Drops items with blank titles, unparseable dates, or dates older than [maxAgeDays]. */
         internal fun toEntry(
