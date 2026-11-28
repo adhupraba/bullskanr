@@ -50,8 +50,12 @@ class TaggingService internal constructor(
 
     companion object {
         const val MAX_ATTEMPTS = 2
-        const val STOCK_WINDOW_MS = 14 * 86_400_000L
-        const val MACRO_WINDOW_MS = 7 * 86_400_000L
+
+        /** Active window (days) shared by fetching, tagging, waiting UI, and 30-day scoring. */
+        const val WINDOW_DAYS = 30
+        private const val DAY_MS = 86_400_000L
+        const val STOCK_WINDOW_MS = WINDOW_DAYS * DAY_MS
+        const val MACRO_WINDOW_MS = WINDOW_DAYS * DAY_MS
         internal const val MAX_ERROR_CHARS = 120
         internal const val MAX_STOP_ERROR_CHARS = 200
         internal const val YIELD_NOTE = "Yielded to higher-priority run"

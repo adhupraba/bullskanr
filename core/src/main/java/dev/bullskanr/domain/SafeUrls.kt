@@ -11,7 +11,7 @@ import java.net.URI
  * launching via story links, and restricts XBRL downloads to trusted NSE hosts over HTTPS.
  */
 object SafeUrls {
-    private const val NSE_DOMAIN = "nseindia.com"
+    private val TRUSTED_NSE_DOMAINS = listOf("nseindia.com", "nseindia.in")
     private const val XBRL_EXTENSION = ".xml"
 
     /**
@@ -62,14 +62,15 @@ object SafeUrls {
 
     /**
      * Returns `true` only when [url] uses `https` (case-insensitive), carries no embedded credentials,
-     * targets `nseindia.com` or a `*.nseindia.com` subdomain, and has a path ending in `.xml` (case-insensitive).
+     * targets `nseindia.com` or `nseindia.in` (or a subdomain of either), and has a path ending in `.xml`
+     * (case-insensitive).
      */
     fun isTrustedNseXbrlUrl(url: String): Boolean {
         val parsed = parseHttpUrl(url) ?: return false
         if (!parsed.isHttps) return false
         if (parsed.username.isNotEmpty() || parsed.password.isNotEmpty()) return false
         val host = parsed.host.lowercase()
-        val trustedHost = host == NSE_DOMAIN || host.endsWith(".$NSE_DOMAIN")
+        val trustedHost = TRUSTED_NSE_DOMAINS.any { domain -> host == domain || host.endsWith(".$domain") }
         return trustedHost && parsed.encodedPath.endsWith(XBRL_EXTENSION, ignoreCase = true)
     }
 

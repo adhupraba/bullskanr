@@ -105,10 +105,15 @@ class SafeUrlsTest {
         val valid =
             listOf(
                 "https://nsearchives.nseindia.com/corporate/xbrl/INDAS_12345_WEB.xml",
+                "https://nsearchives.nseindia.in/corporate/xbrl/INTEGRATED_FILING_INDAS_1753178_WEB.xml",
                 "https://www.nseindia.com/content/xbrl/filing.xml",
+                "https://www.nseindia.in/content/xbrl/filing.xml",
                 "https://nseindia.com/corporate/xbrl/report.XML",
+                "https://nseindia.in/corporate/xbrl/report.XML",
                 "HTTPS://NSEARCHIVES.NSEINDIA.COM/corporate/xbrl/Report.Xml",
+                "HTTPS://NSEARCHIVES.NSEINDIA.IN/corporate/xbrl/Report.Xml",
                 "https://nsearchives.nseindia.com/corporate/xbrl/report.xml?v=1",
+                "https://nsearchives.nseindia.in/corporate/xbrl/report.xml?v=1",
             )
         valid.forEach { u ->
             assertTrue(SafeUrls.isTrustedNseXbrlUrl(u), "Expected trusted NSE XBRL URL: $u")
@@ -121,10 +126,15 @@ class SafeUrlsTest {
                 "",
                 "   ",
                 "http://nsearchives.nseindia.com/corporate/xbrl/filing.xml",
+                "http://nsearchives.nseindia.in/corporate/xbrl/filing.xml",
                 "https://evilnseindia.com/corporate/xbrl/filing.xml",
+                "https://evilnseindia.in/corporate/xbrl/filing.xml",
                 "https://nsearchives.evilnseindia.com/corporate/xbrl/filing.xml",
                 "https://nseindia.com.evil.com/corporate/xbrl/filing.xml",
+                "https://nseindia.in.evil.com/corporate/xbrl/filing.xml",
                 "https://nseindia.com./corporate/xbrl/filing.xml",
+                "https://nseindia.in./corporate/xbrl/filing.xml",
+                "https://nsearchives.nseindia.in/corporate/xbrl/-",
                 "https://www.nseindia.com@evil.com/filing.xml",
                 "https://evil.com@www.nseindia.com/filing.xml",
                 "https://evil.com\\@www.nseindia.com/filing.xml",

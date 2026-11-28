@@ -105,9 +105,9 @@ object MacroNews {
 }
 
 object GoogleNews {
-    /** Company-specific search, India edition, last 7 days. */
-    suspend fun search(companyQuery: String): List<RawNews> {
-        val q = URLEncoder.encode("\"$companyQuery\" when:7d", "UTF-8")
+    /** Company-specific search, India edition, last 7 days. Accepts a query formatted by `CompanyMatcher.googleNewsQuery`. */
+    suspend fun searchQuery(query: String): List<RawNews> {
+        val q = URLEncoder.encode("$query when:7d", "UTF-8")
         val bytes = Http.getBytes("https://news.google.com/rss/search?q=$q&hl=en-IN&gl=IN&ceid=IN:en", maxBytes = MAX_RSS_BYTES)
         return Rss.parse(bytes, "Google News")
     }

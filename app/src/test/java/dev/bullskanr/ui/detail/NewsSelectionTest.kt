@@ -175,4 +175,23 @@ class NewsSelectionTest {
         assertEquals(listOf("confirmed", "major"), NewsSelection.highlights(listOf(lone, confirmed, major), now).map { it.id }.sorted())
         assertEquals("Only one lesser-known outlet so far; counts once another reports it", storyTag(lone))
     }
+
+    @Test fun `waiting filter includes unread stories up to 30 days old and excludes older ones`() {
+        val day20 = story("unread-20d", hoursAgo = 24L * 20, sentiment = null, materiality = null, taggedBy = null)
+        val day29Retry =
+            story("unread-29d", hoursAgo = 24L * 29, sentiment = null, materiality = null, taggedBy = null)
+                .copy(tagError = "timeout")
+        val day35 = story("unread-35d", hoursAgo = 24L * 35, sentiment = null, materiality = null, taggedBy = null)
+
+        val page = NewsSelection.page(listOf(day20, day29Retry, day35), NewsFilter.WAITING, NewsSort.LATEST, now, zone)
+        assertEquals(3, page.counts[NewsFilter.ALL])
+        assertEquals(2, page.counts[NewsFilter.WAITING])
+        val waitingRows = page.groups.flatMap { it.stories }
+        assertEquals(listOf("unread-20d", "unread-29d"), waitingRows.map { it.id })
+        assertEquals("Not read yet", waitingRows[0].tag)
+        assertEquals("Couldn't be read yet, will retry", waitingRows[1].tag)
+
+        val oldRow = NewsSelection.toRowUi(day35, now)
+        assertEquals("Older than 30 days, not read", oldRow.tag)
+    }
 }

@@ -177,8 +177,9 @@ class NewsFetcher(
     ): List<RawNews> {
         val sym = stock.symbol
         val query = CompanyMatcher.searchQuery(stock.name, sym)
+        val googleQuery = CompanyMatcher.googleNewsQuery(stock.name, sym)
         val news = mutableListOf<RawNews>()
-        log.attempt("$sym Google News") { news += GoogleNews.search(query) }
+        log.attempt("$sym Google News") { news += GoogleNews.searchQuery(googleQuery) }
         if (marketauxKey.isNotBlank()) {
             log.attempt("$sym Marketaux") {
                 news += KeyedNewsApis.marketaux(marketauxKey, query)

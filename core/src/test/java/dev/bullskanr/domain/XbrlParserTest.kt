@@ -47,6 +47,39 @@ class XbrlParserTest {
         assertNull(q.consolidated)
     }
 
+    @Test fun `parses 2026 banking and NBFC integrated filings`() {
+        val bankXml =
+            """
+            <xbrli:xbrl>
+              <xbrli:context id="OneD"><xbrli:period><xbrli:startDate>2026-07-01</xbrli:startDate><xbrli:endDate>2026-09-30</xbrli:endDate></xbrli:period></xbrli:context>
+              <in-capmkt:NatureOfReportStandaloneConsolidated contextRef="OneD">Consolidated</in-capmkt:NatureOfReportStandaloneConsolidated>
+              <in-capmkt:InterestEarned contextRef="OneD">559919100000</in-capmkt:InterestEarned>
+              <in-capmkt:Income contextRef="OneD">881611800000</in-capmkt:Income>
+              <in-capmkt:ProfitLossForThePeriod contextRef="OneD">173118700000</in-capmkt:ProfitLossForThePeriod>
+              <in-capmkt:BasicEarningsPerShareAfterExtraordinaryItems contextRef="OneD">22.76</in-capmkt:BasicEarningsPerShareAfterExtraordinaryItems>
+            </xbrli:xbrl>
+            """.trimIndent()
+        val bank = assertNotNull(XbrlParser.parse(bankXml))
+        assertEquals(true, bank.consolidated)
+        assertEquals(559_919_100_000.0, bank.revenue)
+        assertEquals(173_118_700_000.0, bank.profit)
+        assertEquals(22.76, bank.eps)
+
+        val nbfcXml =
+            """
+            <xbrli:xbrl>
+              <xbrli:context id="OneD"><xbrli:period><xbrli:startDate>2026-07-01</xbrli:startDate><xbrli:endDate>2026-09-30</xbrli:endDate></xbrli:period></xbrli:context>
+              <in-capmkt:RevenueFromOperations contextRef="OneD">93418100000</in-capmkt:RevenueFromOperations>
+              <in-capmkt:ProfitLossForPeriod contextRef="OneD">18318800000</in-capmkt:ProfitLossForPeriod>
+              <in-capmkt:BasicEarningsLossPerShareFromContinuingAndDiscontinuedOperations contextRef="OneD">3.91</in-capmkt:BasicEarningsLossPerShareFromContinuingAndDiscontinuedOperations>
+            </xbrli:xbrl>
+            """.trimIndent()
+        val nbfc = assertNotNull(XbrlParser.parse(nbfcXml))
+        assertEquals(93_418_100_000.0, nbfc.revenue)
+        assertEquals(18_318_800_000.0, nbfc.profit)
+        assertEquals(3.91, nbfc.eps)
+    }
+
     @Test fun `returns null without a quarterly context`() {
         assertNull(XbrlParser.parse("<xbrl></xbrl>"))
     }

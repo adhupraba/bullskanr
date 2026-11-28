@@ -523,6 +523,25 @@ class TaggingServiceTest {
             assertEquals(listOf(20 to 10), env.usageCalls, "usage of both requests, counted once per batch")
         }
 
+    @Test
+    fun `pending window includes 15 to 30 day stories and excludes stories older than 30 days`() =
+        runBlocking {
+            val dayMs = 86_400_000L
+            val store =
+                FakeTaggingStore(
+                    listOf(
+                        story("filing-20d", "TCS", "TCS Q2 results", lastSeen = baseNow - 20 * dayMs, kind = ItemKind.ANNOUNCEMENT),
+                        story("news-29d", "INFY", "Infosys Q2 filing", lastSeen = baseNow - 29 * dayMs),
+                        story("macro-20d", MACRO_SYMBOL, "Brent crude rises", lastSeen = baseNow - 20 * dayMs, kind = ItemKind.MACRO),
+                        story("stale-31d", "TCS", "Old announcement", lastSeen = baseNow - 31 * dayMs, kind = ItemKind.ANNOUNCEMENT),
+                        story("macro-31d", MACRO_SYMBOL, "Old macro", lastSeen = baseNow - 31 * dayMs, kind = ItemKind.MACRO),
+                    ),
+                )
+            val service = TaggingService(store, FakeTaggingEnvironment(), clock = { baseNow })
+            val queuedIds = service.pending(stocks, baseNow).map { it.id }.toSet()
+            assertEquals(setOf("filing-20d", "news-29d", "macro-20d"), queuedIds)
+        }
+
     private fun story(
         id: String,
         symbol: String,

@@ -387,4 +387,52 @@ class CompanyFilingsTest {
             assertEquals(OwnershipEntity("INFY", "2026-09-30", 52.0, 12.5), store.ownership["INFY" to "2026-09-30"])
             assertEquals(OwnershipEntity("INFY", "2026-06-30", 51.5, 10.0), store.ownership["INFY" to "2026-06-30"])
         }
+
+    @Test
+    fun `accepts nseindia in XBRL URLs, falls back to creation_Date, warns only on non-placeholder untrusted URLs`() =
+        runBlocking {
+            val olderUrl = "https://nsearchives.nseindia.in/corporate/xbrl/NHPC_Q2_V1.xml"
+            val revisedUrl = "https://nsearchives.nseindia.in/corporate/xbrl/NHPC_Q2_V2.xml"
+            val placeholderUrl = "https://nsearchives.nseindia.in/corporate/xbrl/-"
+            val untrustedUrl = "https://other.example.com/corporate/xbrl/NHPC_Q1.xml"
+            val store = FakeFilingsStore()
+            val nse =
+                FakeNseFilingsSource().apply {
+                    integratedRows = {
+                        listOf(
+                            integratedRow(olderUrl, quarterEnd = "30-SEP-2026", broadcast = "04-NOV-2026 10:00:00"),
+                            buildJsonObject {
+                                put("xbrl", revisedUrl)
+                                put("qe_Date", "30-SEP-2026")
+                                put("consolidated", "Consolidated")
+                                put("creation_Date", "05-Nov-2026 20:35:45")
+                            },
+                            integratedRow(untrustedUrl, quarterEnd = "30-JUN-2026"),
+                        )
+                    }
+                    legacyRows = {
+                        listOf(
+                            buildJsonObject {
+                                put("xbrl", placeholderUrl)
+                                put("toDate", "31-Dec-2024")
+                                put("consolidated", "Consolidated")
+                                put("broadCastDate", "07-Feb-2025 20:48:24")
+                            },
+                        )
+                    }
+                    fetchTextImpl = { validXbrl }
+                }
+            val log = RecordingFilingsLog()
+            val filings = CompanyFilings(store, nse, log) { 1_700_000_000_000L }
+
+            assertEquals(1, filings.refreshResults("NHPC"))
+            assertEquals(listOf(revisedUrl), nse.fetchedUrls)
+            val financial = assertNotNull(store.financials[Triple("NHPC", "2026-09-30", true)])
+            assertEquals(revisedUrl, financial.sourceUrl)
+            assertNotNull(financial.filedAt)
+            // Untrusted non-placeholder URL warns once; NSE's "/-" placeholder does not warn.
+            assertEquals(1, log.warnings.size)
+            assertTrue(untrustedUrl in log.warnings.single())
+            assertFalse(placeholderUrl in log.warnings.single())
+        }
 }

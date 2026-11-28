@@ -5,6 +5,7 @@ import dev.bullskanr.data.db.StorySummary
 import dev.bullskanr.data.db.countsInAnalysis
 import dev.bullskanr.domain.Dates
 import dev.bullskanr.pipeline.StoryStore
+import dev.bullskanr.pipeline.TaggingService
 import java.time.Instant
 import java.time.LocalDate
 import java.time.ZoneId
@@ -76,6 +77,10 @@ object NewsSelection {
     const val TONE_THRESHOLD = 0.2
     const val HIGHLIGHT_COUNT = 4
 
+    /** How long unread stories remain queued for the model before leaving the "Not read yet" waiting list. */
+    const val WAITING_WINDOW_MS = TaggingService.STOCK_WINDOW_MS
+    const val WAITING_WINDOW_DAYS = TaggingService.WINDOW_DAYS
+
     /** Materiality from which a story is marked on the price chart ("high impact"). */
     private const val CHART_MATERIALITY = 0.5
     private const val HIGHLIGHT_WINDOW_MS = 7 * 86_400_000L
@@ -97,28 +102,38 @@ object NewsSelection {
     fun impact(s: StorySummary): Double =
         if (!isRead(s) || !s.countsInAnalysis()) 0.0 else abs((s.sentiment ?: 0.0) * (s.materiality ?: 0.0)) * (s.credibility ?: 0.5)
 
+    /** True while an unread story is still inside [WAITING_WINDOW_MS] and will be picked up by the model. */
+    fun isWaiting(
+        s: StorySummary,
+        now: Long,
+    ): Boolean = s.taggedAt == null && now - s.lastSeen <= WAITING_WINDOW_MS
+
     fun matches(
         s: StorySummary,
         filter: NewsFilter,
+        now: Long = s.lastSeen,
     ): Boolean =
         when (filter) {
             NewsFilter.ALL -> s.taggedBy != "rule"
             NewsFilter.POSITIVE -> isRead(s) && (s.sentiment ?: 0.0) > TONE_THRESHOLD
             NewsFilter.NEGATIVE -> isRead(s) && (s.sentiment ?: 0.0) < -TONE_THRESHOLD
             NewsFilter.FILINGS -> s.kind == ItemKind.ANNOUNCEMENT && s.taggedBy != "rule"
-            NewsFilter.WAITING -> s.taggedAt == null
+            NewsFilter.WAITING -> isWaiting(s, now)
             NewsFilter.ROUTINE -> s.taggedBy == "rule"
         }
 
     /** Formats a [StorySummary] into a [NewsRowUi] with its outlet name, tag, tone, and bar alpha. */
-    fun toRowUi(s: StorySummary): NewsRowUi {
+    fun toRowUi(
+        s: StorySummary,
+        now: Long = s.lastSeen,
+    ): NewsRowUi {
         val read = isRead(s)
         val tone = if (!read) StoryTone.NEUTRAL else tone(s)
         val toneAlpha = (MIN_TONE_ALPHA + TONE_ALPHA_SPAN * (s.materiality ?: 0.0).toFloat()).coerceIn(MIN_TONE_ALPHA, 1f)
         return NewsRowUi(
             story = s,
             outlet = if (s.kind == ItemKind.ANNOUNCEMENT) "NSE filing" else StoryStore.outletName(s.source),
-            tag = storyTag(s),
+            tag = storyTag(s, now),
             read = read,
             tone = tone,
             toneAlpha = toneAlpha,
@@ -133,20 +148,20 @@ object NewsSelection {
         now: Long,
         zone: ZoneId = Dates.IST,
     ): NewsPage {
-        val counts = NewsFilter.entries.associateWith { f -> stories.count { matches(it, f) } }
-        val shown = stories.filter { matches(it, filter) }
+        val counts = NewsFilter.entries.associateWith { f -> stories.count { matches(it, f, now) } }
+        val shown = stories.filter { matches(it, filter, now) }
         val groups =
             when (sort) {
                 NewsSort.LATEST -> {
                     shown
                         .sortedByDescending { it.lastSeen }
                         .groupBy { dayLabel(it.lastSeen, now, zone) }
-                        .map { (day, list) -> NewsGroup(day, list.map(::toRowUi)) }
+                        .map { (day, list) -> NewsGroup(day, list.map { toRowUi(it, now) }) }
                 }
 
                 NewsSort.IMPACT -> {
                     listOf(
-                        NewsGroup(null, shown.sortedWith(byImpact).map(::toRowUi)),
+                        NewsGroup(null, shown.sortedWith(byImpact).map { toRowUi(it, now) }),
                     )
                 }
             }
@@ -175,7 +190,7 @@ object NewsSelection {
     fun highlightsUi(
         stories: List<StorySummary>,
         now: Long,
-    ): List<NewsRowUi> = highlights(stories, now).map(::toRowUi)
+    ): List<NewsRowUi> = highlights(stories, now).map { toRowUi(it, now) }
 
     /** Tone bucket from [StorySummary.sentiment] relative to [TONE_THRESHOLD]. */
     private fun tone(s: StorySummary): StoryTone {

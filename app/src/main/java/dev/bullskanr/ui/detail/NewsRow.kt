@@ -113,11 +113,18 @@ private fun toneTextColor(tone: StoryTone): Color =
  * What the model concluded, in plain words ("Negative, regulatory, high impact"), or null when there's nothing
  * to add (a neutral, low-impact story). Unread and routine stories say why they don't count.
  */
-internal fun storyTag(story: StorySummary): String? {
+internal fun storyTag(
+    story: StorySummary,
+    now: Long = story.lastSeen,
+): String? {
     val sentiment = story.sentiment ?: 0.0
     return when {
         story.taggedAt == null -> {
-            if (story.tagError != null) "Couldn't be read yet, will retry" else "Not read yet"
+            when {
+                !NewsSelection.isWaiting(story, now) -> "Older than ${NewsSelection.WAITING_WINDOW_DAYS} days, not read"
+                story.tagError != null -> "Couldn't be read yet, will retry"
+                else -> "Not read yet"
+            }
         }
 
         story.taggedBy == "rule" -> {

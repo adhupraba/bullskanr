@@ -236,9 +236,28 @@ class CompanyFilings internal constructor(
         val filedAt: Long?,
     )
 
+    private fun parseFilings(
+        rows: List<JsonObject>,
+        periodKey: String,
+        rejectedUrls: MutableSet<String>,
+        vararg filedAtKeys: String,
+    ): List<Filing> =
+        rows.mapNotNull { r ->
+            val url = r.s("xbrl")?.trim().orEmpty()
+            if (url.isEmpty() || url == "-" || url.endsWith("/-")) return@mapNotNull null
+            if (!SafeUrls.isTrustedNseXbrlUrl(url)) {
+                rejectedUrls += url
+                return@mapNotNull null
+            }
+            val end = Dates.parseDate(r.s(periodKey)) ?: return@mapNotNull null
+            val filedAt = filedAtKeys.firstNotNullOfOrNull { key -> Dates.parseDateTime(r.s(key)) }
+            Filing(url, end, r.s("consolidated").equals("Consolidated", true), filedAt)
+        }
+
     /** Downloads XBRL for the latest quarters not successfully seen before. Returns number of new quarters stored. */
     private suspend fun storeFinancials(symbol: String): Int {
-        val integrated =
+        val rejectedUrls = linkedSetOf<String>()
+        val integratedRows =
             try {
                 nse.integratedFinancials(symbol)
             } catch (e: CancellationException) {
@@ -246,23 +265,20 @@ class CompanyFilings internal constructor(
             } catch (e: Exception) {
                 log.warning("$symbol integrated results: ${e.message}")
                 emptyList()
-            }.mapNotNull { r ->
-                val url = r.s("xbrl")?.takeIf { SafeUrls.isTrustedNseXbrlUrl(it) } ?: return@mapNotNull null
-                val end = Dates.parseDate(r.s("qe_Date")) ?: return@mapNotNull null
-                Filing(url, end, r.s("consolidated").equals("Consolidated", true), Dates.parseDateTime(r.s("broadcast_Date")))
             }
-        val legacy =
+        val legacyRows =
             try {
                 nse.legacyResults(symbol)
             } catch (e: CancellationException) {
                 throw e
             } catch (_: Exception) {
                 emptyList()
-            }.mapNotNull { r ->
-                val url = r.s("xbrl")?.takeIf { SafeUrls.isTrustedNseXbrlUrl(it) } ?: return@mapNotNull null
-                val end = Dates.parseDate(r.s("toDate")) ?: return@mapNotNull null
-                Filing(url, end, r.s("consolidated").equals("Consolidated", true), Dates.parseDateTime(r.s("broadCastDate")))
             }
+        val integrated = parseFilings(integratedRows, "qe_Date", rejectedUrls, "broadcast_Date", "creation_Date")
+        val legacy = parseFilings(legacyRows, "toDate", rejectedUrls, "broadCastDate")
+        if (rejectedUrls.isNotEmpty()) {
+            log.warning("$symbol skipped ${rejectedUrls.size} untrusted XBRL URL(s), e.g. ${rejectedUrls.first()}")
+        }
         val all = integrated + legacy
         val basis = if (all.any { it.consolidated }) all.filter { it.consolidated } else all
         // One filing per quarter (latest filed wins: revisions), newest quarters.
