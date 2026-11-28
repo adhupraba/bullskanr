@@ -13,16 +13,9 @@ import dev.bullskanr.ml.tagger.TagParse
 import kotlinx.coroutines.runBlocking
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonArray
-import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.jsonArray
 import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
-import okhttp3.MediaType.Companion.toMediaType
-import okhttp3.OkHttpClient
-import okhttp3.Protocol
-import okhttp3.Response
-import okhttp3.ResponseBody.Companion.toResponseBody
-import okio.Buffer
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFailsWith
@@ -153,36 +146,6 @@ class HostedEngineTest {
         assertNull(WireCaps.decode("garbage"))
     }
 
-    /** Fake HTTP: answers each POST with the next canned (code, body) and records the request bodies. */
-    private class FakeHttp(
-        vararg replies: Pair<Int, String>,
-    ) {
-        val queue = ArrayDeque(replies.toList())
-        val sent = mutableListOf<JsonObject>()
-        val urls = mutableListOf<String>()
-        val client: OkHttpClient =
-            OkHttpClient
-                .Builder()
-                .addInterceptor { chain ->
-                    val r = chain.request()
-                    urls += r.url.toString()
-                    r.body?.let { b ->
-                        val buf = Buffer()
-                        b.writeTo(buf)
-                        sent += Json.parseToJsonElement(buf.readUtf8()).jsonObject
-                    }
-                    val (code, text) = queue.removeFirst()
-                    Response
-                        .Builder()
-                        .request(r)
-                        .protocol(Protocol.HTTP_1_1)
-                        .code(code)
-                        .message("x")
-                        .body(text.toResponseBody("application/json".toMediaType()))
-                        .build()
-                }.build()
-    }
-
     private val ok = """{"choices":[{"message":{"content":"{\"a\":1}"},"finish_reason":"stop"}],"usage":{"prompt_tokens":10,"completion_tokens":5}}"""
 
     private fun err(msg: String) = """{"error":{"message":${Json.encodeToString(kotlinx.serialization.json.JsonPrimitive(msg))}}}"""
@@ -239,15 +202,14 @@ class HostedEngineTest {
     @Test fun `effort rejected without being named is found by one probe`(): Unit =
         runBlocking {
             // Cloudflare-style input validation error that doesn't say which field is wrong.
-            val http =
-                FakeHttp(
-                    400 to """{"errors":[{"code":5006,"message":"AiError: Bad input: oneOf at '/' not met"}],"success":false}""",
-                    200 to ok,
-                )
+            val cfError = """{"errors":[{"code":5006,"message":"AiError: Bad input: oneOf at '/' not met"}],"success":false}"""
+            val http = FakeHttp(400 to cfError, 200 to ok, 400 to cfError)
             val learned = mutableListOf<WireCaps>()
             val engine = OpenAiCompatEngine(cfg, WireCaps(), http.client) { learned += it }
             assertEquals("{\"a\":1}", engine.generate(req).text)
             assertNull(http.sent[1]["reasoning_effort"])
+            // The lesson is saved only after the original request (with the effort) fails the same way again.
+            assertEquals("low", http.sent[2]["reasoning_effort"]!!.jsonPrimitive.content)
             assertFalse(engine.reasoningAccepted)
             assertFalse(learned.single().reasoning)
         }

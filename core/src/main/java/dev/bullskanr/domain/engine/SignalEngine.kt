@@ -51,6 +51,11 @@ data class StoryInput(
      * score but not as read, so confidence and "news read" stay honest.
      */
     val read: Boolean = tagged,
+    /**
+     * False for a story only an unknown or low-tier outlet carries ([dev.bullskanr.domain.news.NewsTrust.counts]): it
+     * is left out of the news score and of "news read" until a second outlet carries it.
+     */
+    val counts: Boolean = true,
 )
 
 data class StockSnapshot(
@@ -107,7 +112,7 @@ object SignalEngine {
         val windowStart = nowMillis - config.newsWindowDays * DAY_MS
 
         val fund = FundamentalsScorer.score(stock.quarters, stock.price, today).component
-        val inWindow = stock.stories.filter { it.publishedAt in windowStart..nowMillis }
+        val inWindow = stock.stories.filter { it.counts && it.publishedAt in windowStart..nowMillis }
         val taggedNews =
             inWindow
                 .filter { it.tagged && it.sentiment != null && it.materiality != null && it.credibility != null }

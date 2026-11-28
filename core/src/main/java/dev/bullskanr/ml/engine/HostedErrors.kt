@@ -112,16 +112,49 @@ object HostedErrors {
         val money = listOf("quota", "insufficient", "credit", "billing", "balance").any { it in m }
         val credentialWords = listOf("key", "auth", "token", "permission")
         return when {
+            // Status first: a 5xx is the provider's own trouble ("insufficient capacity" is no used-up quota), so it is retried.
+            code >= 500 -> HostedException.Kind.SERVER
+
+            code == 413 || (code == 400 && tooLargeWords.any { it in m }) -> HostedException.Kind.TOO_LARGE
+
+            // Groq's json_validate_failed: this sample didn't fit the schema; another one usually does, so it is retried.
+            code == 400 && generationFailedWords.any { it in m } -> HostedException.Kind.SERVER
+
             code == 401 || (code == 403 && credentialWords.any { it in m }) -> HostedException.Kind.AUTH
+
             code == 402 || perDay -> HostedException.Kind.QUOTA
+
             code == 429 && (perMinute || (wait != null && wait <= SHORT_WAIT_MS)) -> HostedException.Kind.RATE_LIMIT
+
             money -> HostedException.Kind.QUOTA
+
             code == 429 -> if (wait != null && wait > LONG_WAIT_MS) HostedException.Kind.QUOTA else HostedException.Kind.RATE_LIMIT
+
             code == 403 -> HostedException.Kind.AUTH
+
             code in 400..499 -> HostedException.Kind.BAD_REQUEST
+
             else -> HostedException.Kind.SERVER
         }
     }
+
+    /** A request bigger than the model's context or its per-minute token allowance (Groq's 413 "Request too large … TPM"). */
+    private val tooLargeWords =
+        listOf(
+            "context length",
+            "context_length",
+            "maximum context",
+            "context window",
+            "too many tokens",
+            "prompt is too long",
+            "input is too long",
+            "request too large",
+            "reduce the length",
+            "reduce your message size",
+        )
+
+    /** The model's sampled output failed the provider's own JSON check: nothing about the request is wrong. */
+    private val generationFailedWords = listOf("json_validate_failed", "failed to generate json", "failed_generation")
 
     private val retryHint = Regex("""(?i)(?:try again|retry) (?:in|after) ((?:[\d.]+\s*(?:ms|h|m|s)\s*)+)""")
     private val retryPart = Regex("""([\d.]+)\s*(ms|h|m|s)""")

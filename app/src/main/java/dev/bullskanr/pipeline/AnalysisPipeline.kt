@@ -120,7 +120,7 @@ class AnalysisPipeline(
 
         progress("Scoring")
         val scored = scoring.scoreAll(today, System.currentTimeMillis(), onlySymbols = symbols.toSet())
-        val alerts = scoring.alertsFor(tag.taggedIds, System.currentTimeMillis())
+        val alerts = scoring.alertsFor((tag.taggedIds + fetched.nowCountingIds).distinct(), System.currentTimeMillis())
         return report(RunMode.FULL, stocks, fetched, tag, newFilings, scored, alerts)
     }
 
@@ -159,7 +159,9 @@ class AnalysisPipeline(
                 .map { it.id }
                 .toSet()
         log.note("Watch: ${fetched.newStoryIds.size} new stories, ${breaking.size} breaking")
-        if (breaking.isEmpty()) {
+        // Stories a second outlet now confirms change the score and may alert, even with nothing new to read.
+        val nowCounting = fetched.nowCountingIds
+        if (breaking.isEmpty() && nowCounting.isEmpty()) {
             return RunReport.empty(RunMode.WATCH, log.warnings).copy(
                 stocks = stocks.size,
                 newItems = fetched.newItems,
@@ -167,14 +169,19 @@ class AnalysisPipeline(
             )
         }
         val deadline = System.currentTimeMillis() + WATCH_BUDGET_MS
-        val tag = readNews(stocks, now, deadline, onlyIds = breaking, progress = progress)
+        val tag =
+            if (breaking.isEmpty()) {
+                TaggingService.Result(0, 0, 0, emptyList())
+            } else {
+                readNews(stocks, now, deadline, onlyIds = breaking, progress = progress)
+            }
         val scored =
-            if (tag.tagged > 0) {
+            if (tag.tagged > 0 || nowCounting.isNotEmpty()) {
                 scoring.scoreAll(today, System.currentTimeMillis(), onlySymbols = stocks.map { it.symbol }.toSet())
             } else {
                 emptyList()
             }
-        val alerts = scoring.alertsFor(tag.taggedIds, System.currentTimeMillis())
+        val alerts = scoring.alertsFor((tag.taggedIds + nowCounting).distinct(), System.currentTimeMillis())
         return report(RunMode.WATCH, stocks, fetched, tag, 0, scored, alerts)
     }
 

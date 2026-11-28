@@ -3,6 +3,7 @@ package dev.bullskanr.ui.stocks
 import dev.bullskanr.data.db.ItemKind
 import dev.bullskanr.data.db.MACRO_SYMBOL
 import dev.bullskanr.data.db.StorySummary
+import dev.bullskanr.domain.news.SourceTier
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertTrue
@@ -15,16 +16,19 @@ class StocksViewModelTest {
         title: String,
         factorsJson: String?,
         lastSeen: Long = baseTime,
+        source: String = "Reuters",
+        coverage: Int = 1,
     ) = StorySummary(
         id = id,
         symbol = MACRO_SYMBOL,
         kind = ItemKind.MACRO,
         title = title,
         url = "",
-        source = "Reuters",
+        source = source,
+        sourceTier = SourceTier.of(source),
         firstSeen = lastSeen,
         lastSeen = lastSeen,
-        coverage = 1,
+        coverage = coverage,
         sentiment = null,
         materiality = null,
         eventType = null,
@@ -36,6 +40,13 @@ class StocksViewModelTest {
         taggedBy = "llm",
         tagError = null,
     )
+
+    @Test fun `marketEvents leaves out a story only one lesser-known outlet carries`() {
+        val factors = """[{"factor":"crude_oil","direction":1,"magnitude":0.6,"sectors":[]}]"""
+        val single = macroStory("u1", "Oil to hit 150", factors, source = "Google News · Some Oil Blog")
+        val confirmed = macroStory("u2", "Oil to hit 150", factors, source = "Google News · Some Oil Blog", coverage = 2)
+        assertEquals(listOf("u2"), StocksViewModel.marketEvents(listOf(single, confirmed)).map { it.id })
+    }
 
     @Test fun `marketEvents formats factor directions and preserves lastSeen`() {
         val stories =

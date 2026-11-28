@@ -89,6 +89,7 @@ Identify which macro forces this news moves, and reply with one compact JSON obj
 - credibility: 0..1 (official/major newspaper ≈ 0.9; speculation or unnamed sources ≈ 0.4; social media rumour ≈ 0.1).
 - india_relevance: 0..1 how much it matters for Indian listed companies.
 If the item is not market-relevant (sports, entertainment, a single company's routine news), return "factors": [] and india_relevance 0.
+$UNTRUSTED_ITEM_NOTE
 Output JSON only.
 """.trim()
 
@@ -96,13 +97,7 @@ Output JSON only.
         title: String,
         body: String,
         source: String,
-    ): String =
-        buildString {
-            append("Source: ").append(source).append('\n')
-            append("Title: ").append(title.trim()).append('\n')
-            val b = body.trim()
-            if (b.isNotEmpty()) append("Text: ").append(if (b.length > BODY_CHARS) b.take(BODY_CHARS) + "…" else b)
-        }
+    ): String = "Item: " + quotedItem(source, title, body, BODY_CHARS)
 }
 
 object MacroParser {
@@ -168,14 +163,24 @@ data class MacroOutcome(
     val parse: MacroParse,
     val raw: String,
     val gen: GenResult?,
+    /** Set only when the engine itself failed (no answer at all), as opposed to a bad answer. */
     val error: String? = null,
 )
 
+/**
+ * Tags one market-wide story with the on-device LLM. Retries once on unparseable output. An engine failure comes back
+ * as [MacroOutcome.error]: the model never answered, so callers must not count it against the story.
+ */
 class MacroTagger(
     private val engine: LlmEngine,
     var constrainedJson: Boolean = true,
     var reusePrefix: Boolean = true,
 ) {
+    private companion object {
+        /** 4 factors × 4 sectors plus the other fields is ~170 tokens; room to spare so a big story isn't cut off. */
+        const val MAX_OUTPUT_TOKENS = 320
+    }
+
     suspend fun tag(
         title: String,
         body: String,
@@ -191,7 +196,7 @@ class MacroTagger(
                             MacroPrompt.system,
                             MacroPrompt.user(title, body, source),
                             if (constrainedJson) MacroSchema.json else null,
-                            maxOutputTokens = 160,
+                            maxOutputTokens = MAX_OUTPUT_TOKENS,
                             temperature = if (attempt == 1) 0.0 else 0.4,
                             reusePrefix = reusePrefix,
                         ),

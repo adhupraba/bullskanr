@@ -11,6 +11,7 @@ import dev.bullskanr.data.db.StockEntity
 import dev.bullskanr.data.db.StorySummary
 import dev.bullskanr.data.db.SymbolEntity
 import dev.bullskanr.data.db.UnreadCount
+import dev.bullskanr.data.db.countsInAnalysis
 import dev.bullskanr.data.observeStockRows
 import dev.bullskanr.data.sources.nse.NseClient
 import dev.bullskanr.domain.Action
@@ -258,10 +259,13 @@ class StocksViewModel(
         private fun byUrgency(order: List<String>): Comparator<StockRow> =
             compareBy { row -> order.indexOf(row.signal?.action).takeIf { it >= 0 } ?: order.size }
 
-        /** Only events the model linked to a market force, pre-formatted for [MarketCard]. */
+        /**
+         * Only events the model linked to a market force and that count in the analysis (a single unknown outlet
+         * doesn't), pre-formatted for [MarketCard].
+         */
         internal fun marketEvents(stories: List<StorySummary>): List<MacroEventUi> =
             stories.mapNotNull { s ->
-                val shocks = ScoringService.parseMacroShocks(s)
+                val shocks = if (s.countsInAnalysis()) ScoringService.parseMacroShocks(s) else emptyList()
                 if (shocks.isEmpty()) {
                     null
                 } else {

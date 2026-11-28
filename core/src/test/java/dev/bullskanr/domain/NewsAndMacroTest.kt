@@ -83,6 +83,59 @@ class NewsAndMacroTest {
         assertEquals(0.5, SourceTier.of("Google News · Some Local Site"))
     }
 
+    @Test fun `well-known outlets are major however the feed spells them`() {
+        val major =
+            listOf(
+                "Google News · Reuters",
+                "Google News · The Economic Times",
+                "Google News · ETMarkets.com",
+                "Google News · ETAuto.com",
+                "Google News · ET Now",
+                "Google News · Mint",
+                "Google News · Moneycontrol.com",
+                "Google News · CNBCTV18",
+                "CNBC-TV18",
+                "Google News · NDTV Profit",
+                "Google News · Hindustan Times",
+                "Google News · The Hindu",
+                "BusinessLine",
+                "Google News · The Indian Express",
+                "Google News · India Today",
+                "Google News · Deccan Herald",
+                "Google News · ThePrint",
+                "Google News · Firstpost",
+                "Google News · News18",
+                "Google News · Zee Business",
+                "Google News · Press Trust of India",
+                "Google News · ANI News",
+                "Google News · Bloomberg.com",
+                "Google News · Financial Times",
+                "Google News · The Wall Street Journal",
+                "Google News · Barron's",
+                "Google News · CNN",
+                "Google News · BBC",
+                "Google News · Al Jazeera",
+                "Google News · The Guardian",
+                "Google News · Associated Press",
+                "Google News · Nikkei Asia",
+                "Google News · South China Morning Post",
+                "NewsData · economictimes_indiatimes",
+                "NewsData · livemint",
+                "NewsData · business-standard",
+                "NewsData · thehindubusinessline",
+            )
+        major.forEach { assertEquals(SourceTier.MAJOR, SourceTier.of(it), it) }
+        assertEquals(SourceTier.OFFICIAL, SourceTier.of("Google News · Press Information Bureau"))
+        assertEquals(SourceTier.OFFICIAL, SourceTier.of("Google News · SEBI"))
+        // Whole words only: "PTI" isn't in "Optimize", "Mint" isn't in "Mintlify", "CNN" isn't in "CNNews Daily".
+        assertEquals(SourceTier.UNKNOWN, SourceTier.of("Google News · Optimize IAS"))
+        assertEquals(SourceTier.UNKNOWN, SourceTier.of("Google News · Mintlify Digest"))
+        assertEquals(SourceTier.UNKNOWN, SourceTier.of("Google News · CNNews Daily"))
+        // Automated stock pages and aggregators stay low even when they carry a known brand.
+        assertEquals(SourceTier.LOW, SourceTier.of("Google News · Yahoo Finance"))
+        assertEquals(SourceTier.LOW, SourceTier.of("Google News · MarketWatch"))
+    }
+
     @Test fun `watch words catch geopolitics but not options posts`() {
         assertTrue(WatchWords.matches("US imposes 50% tariff on Indian goods"))
         assertTrue(WatchWords.matches("Missile attack on Gulf shipping lanes, crude spikes"))

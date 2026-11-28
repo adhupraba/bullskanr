@@ -413,6 +413,116 @@ class TaggingServiceTest {
             assertEquals("fallback", store.stories.getValue("s1").taggedBy)
         }
 
+    @Test
+    fun `LLM-03 on-device engine errors cost no story an attempt and stop the phone loop`() =
+        runBlocking {
+            val store =
+                FakeTaggingStore(
+                    listOf(
+                        story("s1", "TCS", "TCS wins cloud deal", lastSeen = baseNow - 1_000L),
+                        story("s2", "INFY", "Infosys opens AI hub", lastSeen = baseNow - 2_000L),
+                        story("m1", MACRO_SYMBOL, "Crude oil rises sharply", lastSeen = baseNow - 1_500L, kind = ItemKind.MACRO),
+                    ),
+                )
+            val engine = FakeLlmEngine("gemma.litertlm · GPU") { throw IllegalStateException("GPU delegate failed") }
+            val env =
+                FakeTaggingEnvironment(
+                    modelFile = File("gemma.litertlm"),
+                    loadOnDeviceImpl = { _, _ -> LoadedOnDeviceEngine(engine) {} },
+                )
+            val notes = mutableListOf<String>()
+
+            val result =
+                TaggingService(store, env, clock = { baseNow }).run(
+                    stocks = stocks,
+                    now = baseNow,
+                    deadline = baseNow + 60_000L,
+                    progress = {},
+                    note = notes::add,
+                )
+
+            assertEquals(1, engine.calls, "the loop stops at the first engine failure")
+            assertEquals(0, result.tagged)
+            assertEquals(0, result.fallback)
+            assertEquals(3, result.remaining)
+            assertTrue(result.loadError!!.contains("GPU delegate failed"))
+            assertTrue(notes.any { it.startsWith("⚠ News not read: on-device model failed") }, notes.toString())
+            store.stories.values.forEach {
+                assertEquals(0, it.tagAttempts, it.id)
+                assertNull(it.taggedAt, it.id)
+            }
+        }
+
+    @Test
+    fun `LLM-01 hosted stories a cut-off reply never reached keep their attempts`() =
+        runBlocking {
+            val store =
+                FakeTaggingStore(
+                    listOf(
+                        story("s1", "TCS", "TCS wins cloud deal", lastSeen = baseNow - 1_000L),
+                        story("s2", "INFY", "Infosys opens AI hub", lastSeen = baseNow - 2_000L),
+                    ),
+                )
+            val hosted =
+                FakeLlmEngine("Groq · gpt-oss", batchSize = 2, hosted = true, finishFor = { "length" }) { """{"items":[{"id":""" }
+            val env = FakeTaggingEnvironment(useHosted = true, fallbackToLocal = false, hostedEngine = hosted)
+            val notes = mutableListOf<String>()
+
+            val result =
+                TaggingService(store, env, clock = { baseNow }).run(
+                    stocks = stocks,
+                    now = baseNow,
+                    deadline = baseNow + 60_000L,
+                    progress = {},
+                    note = notes::add,
+                )
+
+            assertEquals(0, result.tagged)
+            assertEquals(0, result.fallback)
+            assertEquals(2, result.remaining)
+            store.stories.values.forEach { assertEquals(0, it.tagAttempts, it.id) }
+            assertTrue(notes.any { it.startsWith("Batch reply cut off: 2 stories") }, notes.toString())
+        }
+
+    @Test
+    fun `LLM-01 the finished items of a cut-off reply are kept and the rest asked again`() =
+        runBlocking {
+            val store =
+                FakeTaggingStore(
+                    listOf(
+                        story("s1", "TCS", "TCS wins cloud deal", lastSeen = baseNow - 1_000L),
+                        story("s2", "INFY", "Infosys opens AI hub", lastSeen = baseNow - 2_000L),
+                    ),
+                )
+            val header = Regex("""(?m)^Item id: (\d+) · ref: (\w+)""")
+            val hosted =
+                FakeLlmEngine(
+                    "Groq · gpt-oss",
+                    batchSize = 2,
+                    hosted = true,
+                    finishFor = { req -> if (header.findAll(req.userPrompt).count() > 1) "length" else "stop" },
+                ) { req ->
+                    // Room for one answer per reply.
+                    val (id, ref) = header.find(req.userPrompt)!!.destructured
+                    """{"items":[{"id":$id,"ref":"$ref","sentiment":0.6,"materiality":0.8,"event_type":"order_win","credibility":0.9}]}"""
+                }
+            val env = FakeTaggingEnvironment(useHosted = true, fallbackToLocal = false, hostedEngine = hosted)
+
+            val result =
+                TaggingService(store, env, clock = { baseNow }).run(
+                    stocks = stocks,
+                    now = baseNow,
+                    deadline = baseNow + 60_000L,
+                    progress = {},
+                    note = {},
+                )
+
+            assertEquals(2, result.tagged)
+            assertEquals(2, result.taggedHosted)
+            assertEquals(2, hosted.calls)
+            assertEquals(listOf(20 to 10), env.usageCalls, "usage of both requests, counted once per batch")
+        }
+
     private fun story(
         id: String,
         symbol: String,
@@ -517,6 +627,7 @@ class TaggingServiceTest {
         override val batchSize: Int = 1,
         override val parallelism: Int = 1,
         override val hosted: Boolean = false,
+        private val finishFor: (GenRequest) -> String? = { null },
         private val respond: suspend (GenRequest) -> String,
     ) : LlmEngine {
         override val initSeconds: Double = 0.5
@@ -533,6 +644,7 @@ class TaggingServiceTest {
                 decodeTokens = 5,
                 prefillTokensPerSec = null,
                 decodeTokensPerSec = null,
+                finishReason = finishFor(request),
             )
         }
 

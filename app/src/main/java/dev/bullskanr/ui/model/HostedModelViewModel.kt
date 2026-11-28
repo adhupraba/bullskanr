@@ -176,7 +176,7 @@ class HostedModelViewModel(
             val result = runCatching { BatchTagger(engine).company(TEST_SAMPLES) }
             val (ok, report) =
                 withContext(io) {
-                    result.getOrNull()?.gen?.let { settings.addUsage(it.prefillTokens ?: 0, it.decodeTokens ?: 0) }
+                    result.getOrNull()?.takeIf { it.gens.isNotEmpty() }?.let { settings.addUsage(it.promptTokens, it.completionTokens) }
                     val outcome =
                         result.fold(
                             onSuccess = { successReport(engine, it) },
@@ -218,8 +218,8 @@ class HostedModelViewModel(
         val report =
             buildString {
                 append(if (ok) "Connected" else "Connected, but the answers were incomplete")
-                append(". 2 stories in %.1f s".format((r.gen?.wallMillis ?: 0) / 1000.0))
-                r.gen?.let { append(", ${it.prefillTokens ?: "?"} tokens in, ${it.decodeTokens ?: "?"} out") }
+                append(". 2 stories in %.1f s".format(r.wallMillis / 1000.0))
+                r.gen?.let { append(", ${r.promptTokens} tokens in, ${r.completionTokens} out") }
                 append(". JSON mode: ${caps.jsonMode.name.lowercase()}. Output limit sent as ${caps.tokenParam.wire}.")
                 if (!caps.temperature) append(" Temperature: provider default (this model doesn't accept 0).")
                 append(

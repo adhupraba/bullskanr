@@ -261,6 +261,8 @@ class StoryStoreTest {
             val updated = ops.stories.getValue("tagged-story")
             assertEquals(2, updated.coverage)
             assertEquals("Unknown Blog · Reuters", updated.sources)
+            // Read, and only a blog carried it: with Reuters as the second outlet it counts from now on.
+            assertEquals(listOf("tagged-story"), result.nowCountingIds)
             assertEquals("Original tagged text", updated.body)
             assertEquals("https://blog.example.com/tagged", updated.url)
 
@@ -288,11 +290,44 @@ class StoryStoreTest {
                     publishedAt = baseNow - 1_000L,
                 ),
             )
-            untaggedStore.ingest("TCS", ItemKind.NEWS, emptyList(), excludeTokens, namesCompany, baseNow)
+            val untaggedResult = untaggedStore.ingest("TCS", ItemKind.NEWS, emptyList(), excludeTokens, namesCompany, baseNow)
+            assertTrue(untaggedResult.nowCountingIds.isEmpty(), "not read yet, so nothing to alert on")
             val upgraded = untaggedOps.stories.getValue("untagged-story")
             assertEquals("Reuters summary", upgraded.body)
             assertEquals("https://www.reuters.com/tcs-cloud", upgraded.url)
             assertEquals("Reuters", upgraded.source)
+        }
+
+    @Test
+    fun `a read story from a major outlet already counts, so a second outlet doesn't report it again`() =
+        runBlocking {
+            val ops = FakeStoryStoreOps()
+            ops.seedStory(
+                storyEntity(
+                    id = "reuters-story",
+                    title = "TCS wins massive European cloud migration contract",
+                    body = "Reuters text",
+                    url = "https://www.reuters.com/tcs",
+                    source = "Reuters",
+                    publishedAt = baseNow - 5_000L,
+                    taggedAt = baseNow - 4_000L,
+                ),
+            )
+            ops.seedItem(
+                orphanItem(
+                    id = "blog-copy",
+                    source = "Unknown Blog",
+                    title = "TCS bags massive European cloud migration deal",
+                    publishedAt = baseNow - 1_000L,
+                ),
+            )
+            val result =
+                StoryStore(
+                    ops,
+                    clock = { baseNow },
+                ).ingest("TCS", ItemKind.NEWS, emptyList(), excludeTokens, namesCompany, baseNow)
+            assertEquals(2, ops.stories.getValue("reuters-story").coverage)
+            assertTrue(result.nowCountingIds.isEmpty())
         }
 
     @Test

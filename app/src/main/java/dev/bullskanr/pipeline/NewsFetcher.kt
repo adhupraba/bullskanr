@@ -28,11 +28,12 @@ import kotlinx.coroutines.withContext
 import kotlinx.serialization.json.JsonObject
 import java.time.LocalDate
 
-/** What a fetch added. */
+/** What a fetch added. [nowCountingIds]: stories already read that a second outlet now carries, so they count from now on. */
 data class Fetched(
     val newItems: Int,
     val newFilingStories: Int,
     val newStoryIds: List<String>,
+    val nowCountingIds: List<String> = emptyList(),
 ) {
     companion object {
         val None = Fetched(0, 0, emptyList())
@@ -62,6 +63,7 @@ class NewsFetcher(
             var newItems = 0
             var filingStories = 0
             val created = mutableListOf<String>()
+            val nowCounting = mutableListOf<String>()
 
             val (marketauxKey, newsDataKey) =
                 withContext(Dispatchers.IO) {
@@ -126,6 +128,7 @@ class NewsFetcher(
                 val r = store.ingest(sym, ItemKind.NEWS, news.mapNotNull { toEntry(it, now) }, exclude, names, now)
                 newItems += r.newItems
                 created += r.newStoryIds
+                nowCounting += r.nowCountingIds
             }
 
             progress("Market & geopolitical news")
@@ -141,8 +144,10 @@ class NewsFetcher(
                 )
             newItems += m.newItems
             created += m.newStoryIds
+            nowCounting += m.nowCountingIds
             log.note("News: $newItems new items → ${created.size} new stories (${m.newStoryIds.size} market-wide, $filingStories filings)")
-            Fetched(newItems, filingStories, created)
+            if (nowCounting.isNotEmpty()) log.note("Now carried by a second outlet: ${nowCounting.size} stories")
+            Fetched(newItems, filingStories, created, nowCounting)
         }
 
     /** Google News plus the optional keyed APIs for one company, in that order. */

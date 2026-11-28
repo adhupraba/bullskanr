@@ -6,6 +6,7 @@ import dev.bullskanr.data.db.MACRO_SYMBOL
 import dev.bullskanr.data.db.MacroStoryFields
 import dev.bullskanr.data.db.SignalEntity
 import dev.bullskanr.data.db.StoryEntity
+import dev.bullskanr.data.db.countsInAnalysis
 import dev.bullskanr.domain.Action
 import dev.bullskanr.domain.Holding
 import dev.bullskanr.domain.InsiderTrade
@@ -92,7 +93,7 @@ class ScoringService(
         val prices = db.prices().all().associateBy { it.symbol }
         val value = db.holdings().all().sumOf { h -> prices[h.symbol]?.close?.let { it * h.qty } ?: 0.0 }
         return MarketSnapshot(
-            macroShocks = macroShocks(db.stories().macroTaggedSince(now - config.newsWindowDays * day)),
+            macroShocks = macroShocks(db.stories().macroTaggedSince(now - config.newsWindowDays * day).filter { it.countsInAnalysis() }),
             regime = market.regimeInputs(today),
             portfolioValue = value,
         )
@@ -159,6 +160,7 @@ class ScoringService(
                                     s.materiality,
                                     s.credibility,
                                     read = s.taggedBy == "llm" || s.taggedBy == "rule",
+                                    counts = s.countsInAnalysis(),
                                 )
                             },
                         insider =
@@ -235,7 +237,12 @@ class ScoringService(
                 .toSet()
         if (held.isEmpty()) return emptyList()
         val stocks = db.stocks().all().filter { it.symbol in held }
-        val stories = taggedIds.mapNotNull { db.stories().get(it) }.filter { isAlertFresh(it.firstSeen, nowMillis) }
+        val stories =
+            taggedIds
+                .mapNotNull { db.stories().get(it) }
+                .filter { isAlertFresh(it.firstSeen, nowMillis) }
+                // Same rule as the score: a story from an unknown or low-tier outlet needs a second outlet first.
+                .filter { it.countsInAnalysis() }
         if (stories.isEmpty()) return emptyList()
         val out = mutableListOf<Alert>()
         val shocks = macroShocks(stories.filter { it.symbol == MACRO_SYMBOL })

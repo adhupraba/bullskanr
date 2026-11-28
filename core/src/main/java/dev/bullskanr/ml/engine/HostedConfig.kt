@@ -22,10 +22,24 @@ data class HostedConfig(
     val parallelism: Int = 3,
 )
 
+/** A provider failure, classified so callers know whether to retry, send less, or stop using the provider for this run. */
 class HostedException(
     val kind: Kind,
     message: String,
     val retryAfterMs: Long? = null,
 ) : IOException(message) {
-    enum class Kind { AUTH, QUOTA, RATE_LIMIT, BAD_REQUEST, SERVER, NETWORK }
+    enum class Kind {
+        AUTH,
+        QUOTA,
+        RATE_LIMIT,
+        BAD_REQUEST,
+        SERVER,
+        NETWORK,
+
+        /** Too big for the model's context or its per-minute token allowance: send fewer stories per request. */
+        TOO_LARGE,
+
+        /** The provider withheld the answer (content filter); sending the same text again won't help. */
+        BLOCKED,
+    }
 }

@@ -22,6 +22,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import dev.bullskanr.data.db.StorySummary
+import dev.bullskanr.data.db.countsInAnalysis
 import dev.bullskanr.ui.format.eventLabel
 import dev.bullskanr.ui.format.formatAgo
 import dev.bullskanr.ui.format.impactLabel
@@ -125,6 +126,10 @@ internal fun storyTag(story: StorySummary): String? {
 
         story.taggedBy == "fallback" -> {
             "Couldn't be read, counted as neutral"
+        }
+
+        !story.countsInAnalysis() -> {
+            "Only one lesser-known outlet so far; counts once another reports it"
         }
 
         else -> {

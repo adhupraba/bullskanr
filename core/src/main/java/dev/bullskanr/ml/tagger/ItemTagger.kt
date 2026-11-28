@@ -11,10 +11,14 @@ data class TagOutcome(
     val raw: String,
     val attempts: Int,
     val gen: GenResult?,
+    /** Set only when the engine itself failed (no answer at all), as opposed to a bad answer. */
     val error: String? = null,
 )
 
-/** Tags one item with the on-device LLM. Retries once on unparseable output. */
+/**
+ * Tags one item with the on-device LLM. Retries once on unparseable output. An engine failure comes back as
+ * [TagOutcome.error] (with a Failed parse): the model never answered, so callers must not count it against the story.
+ */
 class ItemTagger(
     private val engine: LlmEngine,
     var constrainedJson: Boolean = true,

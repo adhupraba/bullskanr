@@ -24,7 +24,7 @@ import kotlin.test.fail
 
 /**
  * Pins the full scoring path. Any change that alters a signal must be intentional:
- * regenerate with `./gradlew :app:testDebugUnitTest -Dsnapshots.update=true` and review the diff.
+ * regenerate with `./gradlew :core:test -Dsnapshots.update=true` and review the diff.
  */
 class SignalEngineTest {
     private val config = TestConfig.load()
@@ -221,6 +221,18 @@ class SignalEngineTest {
             return
         }
         assertEquals(f.readText(), actual, "Signal output changed. If intended, re-run with -Dsnapshots.update=true and review the diff.")
+    }
+
+    @Test fun `a story that doesn't count yet moves neither the score nor news coverage`() {
+        val s = stocks()[0]
+        val lone = story(3, "Infosys faces SEBI ban, says unknown site", -1.0, 1.0, cred = 0.6).copy(counts = false)
+        val a = SignalEngine.compute(s, market, config, today, now)
+        val b = SignalEngine.compute(s.copy(stories = s.stories + lone), market, config, today, now)
+        assertEquals(a.outlook.score, b.outlook.score, 1e-12)
+        assertEquals(a.newsCoverage, b.newsCoverage, 1e-12)
+        // Once a second outlet carries it, it counts.
+        val c = SignalEngine.compute(s.copy(stories = s.stories + lone.copy(counts = true, coverage = 2)), market, config, today, now)
+        assertTrue(c.outlook.score < a.outlook.score)
     }
 
     @Test fun `unread news lowers confidence, never the score`() {

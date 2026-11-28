@@ -3,6 +3,7 @@ package dev.bullskanr.pipeline
 import dev.bullskanr.data.db.ItemKind
 import dev.bullskanr.data.db.MACRO_SYMBOL
 import dev.bullskanr.data.db.StoryEntity
+import dev.bullskanr.domain.news.NewsTrust
 import dev.bullskanr.domain.news.TagPriority
 import dev.bullskanr.ml.tagger.MacroParse
 import dev.bullskanr.ml.tagger.MacroTag
@@ -29,7 +30,8 @@ internal object StoryTagUpdates {
                 sentiment = t.sentiment,
                 materiality = t.materiality,
                 eventType = t.eventType.wire,
-                credibility = t.credibility,
+                // The model's credibility can be talked up by the story's own text; its source caps it.
+                credibility = NewsTrust.cappedCredibility(t.credibility, s.sourceTier),
                 taggedAt = now,
                 taggedBy = "llm",
                 tagError = null,
@@ -75,7 +77,7 @@ internal object StoryTagUpdates {
         return s.copy(
             factorsJson = factors.toString(),
             persistence = t.persistence.name,
-            credibility = t.credibility,
+            credibility = NewsTrust.cappedCredibility(t.credibility, s.sourceTier),
             indiaRelevance = t.indiaRelevance,
             materiality = (t.factors.maxOfOrNull { it.magnitude } ?: 0.0) * t.indiaRelevance,
             taggedAt = now,

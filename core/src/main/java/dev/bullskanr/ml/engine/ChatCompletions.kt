@@ -10,7 +10,6 @@ import kotlinx.serialization.json.buildJsonArray
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.contentOrNull
 import kotlinx.serialization.json.intOrNull
-import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
 import kotlinx.serialization.json.put
 
@@ -137,10 +136,29 @@ object ChatCompletions {
             }
         }
 
-    fun parseResponse(raw: String): Parsed {
-        val o = json.parseToJsonElement(raw).jsonObject
-        val choice = (o["choices"] as? JsonArray)?.firstOrNull()?.jsonObject
-        val msg = choice?.get("message")?.jsonObject
+    /**
+     * Reads a 200 reply. Anything that isn't a usable reply (not JSON, an error object, no choices) becomes a classified
+     * [HostedException], so the engine retries or reports it instead of taking it for a blank answer.
+     */
+    fun parseResponse(raw: String): Parsed =
+        try {
+            parseReply(raw)
+        } catch (e: HostedException) {
+            throw e
+        } catch (e: IllegalArgumentException) {
+            // kotlinx.serialization's parse and shape errors (an HTML page, a list where an object belongs) are all IAEs.
+            throw HostedException(HostedException.Kind.SERVER, "Unreadable reply from the provider: ${raw.take(MAX_SNIPPET_CHARS)}")
+        }
+
+    private fun parseReply(raw: String): Parsed {
+        val o =
+            json.parseToJsonElement(raw) as? JsonObject
+                ?: throw HostedException(HostedException.Kind.SERVER, "Unreadable reply from the provider: ${raw.take(MAX_SNIPPET_CHARS)}")
+        val choice = (o["choices"] as? JsonArray)?.firstOrNull() as? JsonObject
+        // OpenRouter reports upstream failures as a 200 carrying an "error" object, at the top level or in the choice.
+        (choice?.get("error") ?: o["error"])?.takeIf { it !is JsonNull }?.let { throw providerError(it) }
+        if (choice == null) throw HostedException(HostedException.Kind.SERVER, "The provider's reply had no answer (no choices)")
+        val msg = choice["message"] as? JsonObject
         val content =
             when (val c = msg?.get("content")) {
                 null, is JsonNull -> {
@@ -177,9 +195,20 @@ object ChatCompletions {
         return Parsed(
             // Groq's "raw" reasoning format and self-hosted reasoning models put thinking inline in <think> tags.
             content = content.replace(thinkTags, "").trim(),
-            promptTokens = usage?.get("prompt_tokens")?.jsonPrimitive?.intOrNull,
-            completionTokens = usage?.get("completion_tokens")?.jsonPrimitive?.intOrNull,
-            finishReason = choice?.get("finish_reason")?.jsonPrimitive?.contentOrNull,
+            promptTokens = (usage?.get("prompt_tokens") as? JsonPrimitive)?.intOrNull,
+            completionTokens = (usage?.get("completion_tokens") as? JsonPrimitive)?.intOrNull,
+            finishReason = (choice["finish_reason"] as? JsonPrimitive)?.contentOrNull,
         )
     }
+
+    /** An error object found in a 200 reply, classified by its own code when it has one. */
+    private fun providerError(err: JsonElement): HostedException {
+        val obj = err as? JsonObject
+        val message = (obj?.get("message") as? JsonPrimitive)?.contentOrNull ?: (err as? JsonPrimitive)?.contentOrNull ?: "unknown error"
+        val code = (obj?.get("code") as? JsonPrimitive)?.intOrNull
+        val kind = if (code != null) HostedErrors.classify(code, message) else HostedException.Kind.SERVER
+        return HostedException(kind, "Provider error: ${message.take(MAX_SNIPPET_CHARS)}")
+    }
+
+    private const val MAX_SNIPPET_CHARS = 300
 }

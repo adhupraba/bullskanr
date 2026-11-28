@@ -2,11 +2,13 @@ package dev.bullskanr.eval
 
 import dev.bullskanr.ml.engine.GenRequest
 import dev.bullskanr.ml.engine.GenResult
+import dev.bullskanr.ml.engine.HostedException
 import dev.bullskanr.ml.engine.LlmEngine
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.runBlocking
 import kotlin.test.Test
 import kotlin.test.assertEquals
+import kotlin.test.assertFalse
 import kotlin.test.assertTrue
 
 class GoldEvalTest {
@@ -64,5 +66,41 @@ class GoldEvalTest {
             val out = GoldEvaluator(engine).run(items, maxDurationMillis = 100L, onItem = { streamed += it })
             assertEquals(streamed.size, out.size)
             assertTrue(out.size in 1..4, "expected partial completion, got ${out.size}")
+        }
+
+    @Test fun `LLM-06 a hosted gold run stops at the time cap and names engine failures`() =
+        runBlocking {
+            val (_, all) = GoldSet.load()
+            val items = GoldSet.evaluable(all).filterIsInstance<GoldItem.Company>().take(8)
+            val engine =
+                object : LlmEngine {
+                    override val description = "fake hosted"
+                    override val initSeconds = 0.0
+                    override val batchSize = 2
+                    override val parallelism = 1
+                    var calls = 0
+
+                    override suspend fun generate(request: GenRequest): GenResult {
+                        delay(100)
+                        if (++calls == 1) throw HostedException(HostedException.Kind.QUOTA, "daily quota used up")
+                        val ids = Regex("""(?m)^Item id: (\d+)""").findAll(request.userPrompt).map { it.groupValues[1] }
+                        val answers =
+                            ids.joinToString(
+                                ",",
+                            ) { """{"id":$it,"sentiment":0.5,"materiality":0.6,"event_type":"results","credibility":0.9}""" }
+                        return GenResult("""{"items":[$answers]}""", 100, null, 10, 10, null, null)
+                    }
+
+                    override fun close() {}
+                }
+            val out = GoldEvaluator(engine).run(items, maxDurationMillis = 250L).filterIsInstance<CompanyOutcome>()
+            assertTrue(out.size in 2..6, "expected the cap to stop the run part-way, got ${out.size}")
+            val failed = out.filter { !it.ok }
+            assertEquals(2, failed.size)
+            assertTrue(failed.all { it.engineError && it.failure!!.startsWith("hosted error (quota)") }, failed.toString())
+            val m = goldReport("v", "fake", out).metrics()
+            assertEquals(1.0, m.getValue("company.valid_output"), 1e-9, "quota errors aren't invalid model output")
+            assertEquals(2.0, m.getValue("company.engine_errors"))
+            assertFalse(out.any { it.ok && it.engineError })
         }
 }

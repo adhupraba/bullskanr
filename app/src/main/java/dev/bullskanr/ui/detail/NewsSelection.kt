@@ -2,6 +2,7 @@ package dev.bullskanr.ui.detail
 
 import dev.bullskanr.data.db.ItemKind
 import dev.bullskanr.data.db.StorySummary
+import dev.bullskanr.data.db.countsInAnalysis
 import dev.bullskanr.domain.Dates
 import dev.bullskanr.pipeline.StoryStore
 import java.time.Instant
@@ -89,9 +90,12 @@ object NewsSelection {
     /** Read by the model (not a routine filing, not a fallback). */
     fun isRead(s: StorySummary) = s.taggedBy == "llm"
 
-    /** How much a story moves the score: tone × materiality × credibility (0 when not read). */
+    /**
+     * How much a story moves the score: tone × materiality × credibility. 0 when not read, or when only one unknown
+     * outlet carries it so far (the score leaves it out, so key news and the chart do too).
+     */
     fun impact(s: StorySummary): Double =
-        if (!isRead(s)) 0.0 else abs((s.sentiment ?: 0.0) * (s.materiality ?: 0.0)) * (s.credibility ?: 0.5)
+        if (!isRead(s) || !s.countsInAnalysis()) 0.0 else abs((s.sentiment ?: 0.0) * (s.materiality ?: 0.0)) * (s.credibility ?: 0.5)
 
     fun matches(
         s: StorySummary,
@@ -158,7 +162,7 @@ object NewsSelection {
         stories: List<StorySummary>,
         now: Long,
     ): List<StorySummary> {
-        val read = stories.filter(::isRead)
+        val read = stories.filter { isRead(it) && it.countsInAnalysis() }
         val recent = read.filter { now - it.lastSeen <= HIGHLIGHT_WINDOW_MS && impact(it) > 0 }.sortedByDescending(::impact)
         val top = recent.take(HIGHLIGHT_COUNT)
         if (top.isEmpty()) return read.sortedByDescending { it.lastSeen }.take(HIGHLIGHT_COUNT)
@@ -189,7 +193,7 @@ object NewsSelection {
         zone: ZoneId = Dates.IST,
     ): List<ChartEvent> =
         stories
-            .filter { isRead(it) && (it.materiality ?: 0.0) >= CHART_MATERIALITY && abs(it.sentiment ?: 0.0) > TONE_THRESHOLD }
+            .filter { impact(it) > 0 && (it.materiality ?: 0.0) >= CHART_MATERIALITY && abs(it.sentiment ?: 0.0) > TONE_THRESHOLD }
             .groupBy { Instant.ofEpochMilli(it.firstSeen).atZone(zone).toLocalDate() }
             .map { (day, list) ->
                 val top = list.maxBy(::impact)

@@ -76,7 +76,7 @@ interface StoryDao {
     suspend fun macroTaggedSince(since: Long): List<StoryEntity>
 
     @Query(
-        "SELECT id, symbol, kind, title, url, source, firstSeen, lastSeen, coverage, sentiment, materiality, " +
+        "SELECT id, symbol, kind, title, url, source, sourceTier, firstSeen, lastSeen, coverage, sentiment, materiality, " +
             "eventType, credibility, factorsJson, persistence, indiaRelevance, taggedAt, taggedBy, tagError " +
             "FROM stories WHERE symbol = :symbol ORDER BY lastSeen DESC LIMIT :limit",
     )
@@ -86,7 +86,7 @@ interface StoryDao {
     ): Flow<List<StorySummary>>
 
     @Query(
-        "SELECT id, symbol, kind, title, url, source, firstSeen, lastSeen, coverage, sentiment, materiality, " +
+        "SELECT id, symbol, kind, title, url, source, sourceTier, firstSeen, lastSeen, coverage, sentiment, materiality, " +
             "eventType, credibility, factorsJson, persistence, indiaRelevance, taggedAt, taggedBy, tagError " +
             "FROM stories WHERE symbol = 'MACRO' AND taggedAt IS NOT NULL AND indiaRelevance >= 0.3 AND lastSeen >= :since " +
             "ORDER BY lastSeen DESC LIMIT 30",
@@ -105,6 +105,7 @@ data class StorySummary(
     override val title: String,
     val url: String,
     override val source: String,
+    val sourceTier: Double,
     val firstSeen: Long,
     override val lastSeen: Long,
     val coverage: Int,

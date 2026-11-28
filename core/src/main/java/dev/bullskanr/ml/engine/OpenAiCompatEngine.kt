@@ -45,6 +45,8 @@ class OpenAiCompatEngine(
             var grewBudget = false
             // Set while retrying once without the reasoning effort after a 400 that named nothing we could fix.
             var probe: Pair<WireCaps, HostedException>? = null
+            // Set once that retry worked, while the original request goes out once more (see [Confirm]).
+            var confirm: Confirm? = null
             while (true) {
                 checkBudget(request.deadlineMs)
                 attempt++
@@ -62,10 +64,16 @@ class OpenAiCompatEngine(
                     )
                 val parsed =
                     try {
-                        ChatCompletions.parseResponse(post(body, request.deadlineMs))
+                        answerOf(ChatCompletions.parseResponse(post(body, request.deadlineMs)))
                     } catch (e: HostedException) {
                         // Failed without the effort too: the effort wasn't the cause, so report the original error and keep it on.
                         probe?.let { throw it.second }
+                        val check = confirm
+                        if (check != null) {
+                            // The same failure again with the effort: now it is proven, so remember to leave it out.
+                            if (e.kind == check.original.kind && e.message == check.original.message) learnNoReasoning(check.without)
+                            return@withContext check.answer
+                        }
                         val next =
                             if (e.kind ==
                                 HostedException.Kind.BAD_REQUEST
@@ -88,7 +96,7 @@ class OpenAiCompatEngine(
                             throw e
                         }
                         // Some providers reject an effort without naming it (Cloudflare: "Bad input: oneOf … not met").
-                        // Try once without it; only a success there proves the effort was the problem.
+                        // Try once without it; only a success there, and the same failure again with it, proves the effort was the problem.
                         if (e.kind == HostedException.Kind.BAD_REQUEST && config.reasoningEffort != null && used.reasoning) {
                             probe = used.copy(reasoning = false) to e
                             continue
@@ -113,17 +121,8 @@ class OpenAiCompatEngine(
                         continue
                     }
                 val ms = (System.nanoTime() - t0) / 1_000_000
-                probe?.let { (without, _) ->
-                    synchronized(lock) {
-                        if (caps == without.copy(reasoning = true)) {
-                            caps = without
-                            onCapsChanged(without)
-                        }
-                    }
-                    probe = null
-                }
-                if (parsed.content.isBlank() && parsed.finishReason == "length") {
-                    // Hidden reasoning used the whole budget: give it one retry with twice the room.
+                if (parsed.content.isBlank()) {
+                    // Only a cut-off reply gets here blank: hidden reasoning used the whole budget. One retry with twice the room.
                     if (!grewBudget) {
                         grewBudget = true
                         budget = (budget * 2).coerceAtMost(MAX_BUDGET)
@@ -134,19 +133,64 @@ class OpenAiCompatEngine(
                         "Model ran out of output tokens before answering (try a lower reasoning effort)",
                     )
                 }
-                return@withContext GenResult(
-                    text = parsed.content,
-                    wallMillis = ms,
-                    timeToFirstTokenSec = null,
-                    prefillTokens = parsed.promptTokens,
-                    decodeTokens = parsed.completionTokens,
-                    prefillTokensPerSec = null,
-                    decodeTokensPerSec = parsed.completionTokens?.let { if (ms > 0) it * 1000.0 / ms else null },
-                )
+                val result =
+                    GenResult(
+                        text = parsed.content,
+                        wallMillis = ms,
+                        timeToFirstTokenSec = null,
+                        prefillTokens = parsed.promptTokens,
+                        decodeTokens = parsed.completionTokens,
+                        prefillTokensPerSec = null,
+                        decodeTokensPerSec = parsed.completionTokens?.let { if (ms > 0) it * 1000.0 / ms else null },
+                        finishReason = parsed.finishReason,
+                    )
+                val probed = probe
+                if (probed != null) {
+                    probe = null
+                    confirm = Confirm(probed.first, probed.second, result)
+                    continue
+                }
+                return@withContext result
             }
             @Suppress("UNREACHABLE_CODE")
             error("unreachable")
         }
+
+    /**
+     * After the request worked without the reasoning effort, the original request (with it) is sent once more. Only the
+     * same failure again saves the lesson [without]; a success means the first failure was random (Groq's occasional
+     * 400s), and the user's effort stays on. Either way the caller gets an answer: [answer] if the original fails again.
+     */
+    private data class Confirm(
+        val without: WireCaps,
+        val original: HostedException,
+        val answer: GenResult,
+    )
+
+    private fun learnNoReasoning(without: WireCaps) {
+        synchronized(lock) {
+            if (caps == without.copy(reasoning = true)) {
+                caps = without
+                onCapsChanged(without)
+            }
+        }
+    }
+
+    /**
+     * A blank answer is a failure, retried or reported rather than read as "no items", except a cut-off one, which the
+     * caller gives more room. A content filter is not retried: the same text would be withheld again.
+     */
+    private fun answerOf(p: ChatCompletions.Parsed): ChatCompletions.Parsed {
+        if (p.content.isNotBlank() || p.finishReason == GenResult.FINISH_LENGTH) return p
+        throw if (p.finishReason == FINISH_CONTENT_FILTER) {
+            HostedException(HostedException.Kind.BLOCKED, "The provider withheld the answer (content filter)")
+        } else {
+            HostedException(
+                HostedException.Kind.SERVER,
+                "The provider returned an empty answer (finish_reason: ${p.finishReason ?: "none"})",
+            )
+        }
+    }
 
     private fun checkBudget(deadlineMs: Long?): Long? {
         if (deadlineMs == null) return null
@@ -204,6 +248,7 @@ class OpenAiCompatEngine(
         private const val MAX_BUDGET = 32_768
         private const val MAX_RATE_LIMIT_WAIT_MS = 65_000L
         private const val MIN_CALL_TIMEOUT_MS = 1_000L
+        private const val FINISH_CONTENT_FILTER = "content_filter"
         internal const val BUDGET_REACHED_MESSAGE = "Tagging time budget reached"
 
         val defaultClient: OkHttpClient =

@@ -2,6 +2,7 @@ package dev.bullskanr.ui.detail
 
 import dev.bullskanr.data.db.ItemKind
 import dev.bullskanr.data.db.StorySummary
+import dev.bullskanr.domain.news.SourceTier
 import java.time.LocalDateTime
 import java.time.ZoneOffset
 import kotlin.test.Test
@@ -21,16 +22,19 @@ class NewsSelectionTest {
         materiality: Double? = 0.1,
         taggedBy: String? = "llm",
         kind: String = ItemKind.NEWS,
+        source: String = "Economic Times",
+        coverage: Int = 1,
     ) = StorySummary(
         id = id,
         symbol = "ICICIBANK",
         kind = kind,
         title = id,
         url = "",
-        source = "ET",
+        source = source,
+        sourceTier = SourceTier.of(source, isFiling = kind == ItemKind.ANNOUNCEMENT),
         firstSeen = now - hoursAgo * hour,
         lastSeen = now - hoursAgo * hour,
-        coverage = 1,
+        coverage = coverage,
         sentiment = sentiment,
         materiality = materiality,
         eventType = null,
@@ -158,6 +162,17 @@ class NewsSelectionTest {
         val ui = NewsSelection.highlightsUi(stories, now)
         assertEquals(listOf("good-yesterday", "filing"), ui.map { it.id })
         assertEquals(listOf(StoryTone.POSITIVE, StoryTone.NEGATIVE), ui.map { it.tone })
-        assertEquals(listOf("ET", "NSE filing"), ui.map { it.outlet })
+        assertEquals(listOf("Economic Times", "NSE filing"), ui.map { it.outlet })
+    }
+
+    @Test fun `a story only one lesser-known outlet carries has no impact until another reports it`() {
+        val lone = story("lone", 1, sentiment = -0.9, materiality = 0.9, source = "Google News · Some Local Site")
+        val confirmed = story("confirmed", 2, sentiment = -0.9, materiality = 0.9, source = "Google News · Some Local Site", coverage = 2)
+        val major = story("major", 3, sentiment = -0.9, materiality = 0.9, source = "Google News · Reuters")
+        assertEquals(0.0, NewsSelection.impact(lone))
+        assertTrue(NewsSelection.impact(confirmed) > 0)
+        assertTrue(NewsSelection.impact(major) > 0)
+        assertEquals(listOf("confirmed", "major"), NewsSelection.highlights(listOf(lone, confirmed, major), now).map { it.id }.sorted())
+        assertEquals("Only one lesser-known outlet so far; counts once another reports it", storyTag(lone))
     }
 }

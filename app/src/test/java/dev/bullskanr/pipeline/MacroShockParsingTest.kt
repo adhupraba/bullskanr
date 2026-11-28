@@ -7,6 +7,7 @@ import dev.bullskanr.data.db.StoryEntity
 import dev.bullskanr.data.db.StorySummary
 import dev.bullskanr.domain.macro.MacroFactor
 import dev.bullskanr.domain.macro.Persistence
+import dev.bullskanr.domain.news.SourceTier
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertTrue
@@ -50,6 +51,7 @@ class MacroShockParsingTest {
         title = "PLI extension for domestic pharma",
         url = "",
         source = "Livemint",
+        sourceTier = SourceTier.of("Livemint"),
         firstSeen = ts,
         lastSeen = ts,
         coverage = 2,

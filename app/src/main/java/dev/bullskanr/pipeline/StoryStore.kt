@@ -5,6 +5,7 @@ import dev.bullskanr.data.db.AppDatabase
 import dev.bullskanr.data.db.ItemEntity
 import dev.bullskanr.data.db.ItemKind
 import dev.bullskanr.data.db.StoryEntity
+import dev.bullskanr.data.db.countsInAnalysis
 import dev.bullskanr.domain.AnnouncementRules
 import dev.bullskanr.domain.SafeUrls
 import dev.bullskanr.domain.news.SourceTier
@@ -177,6 +178,7 @@ class StoryStore internal constructor(
                     ops.recentStories(symbol, kind, candidateSince).toMutableList()
                 }
             val created = mutableListOf<String>()
+            val nowCounting = mutableListOf<String>()
 
             for (item in pendingById.values) {
                 val entry = entryById[item.id]
@@ -190,6 +192,8 @@ class StoryStore internal constructor(
                 if (match != null) {
                     val updated = mergeIntoStory(match, item, safeUrl, tokens, tier, namesCompany(matchTitle))
                     ops.upsertStory(updated)
+                    // Already read, and a second outlet now carries it: from now on it counts, so its alert is due now.
+                    if (match.taggedAt != null && !match.countsInAnalysis() && updated.countsInAnalysis()) nowCounting += match.id
                     ops.setStory(item.id, match.id)
                     candidates[candidates.indexOf(match)] = updated
                 } else {
@@ -203,7 +207,7 @@ class StoryStore internal constructor(
                     ops.setStory(item.id, story.id)
                 }
             }
-            IngestResult(fresh.size, created)
+            IngestResult(fresh.size, created, nowCounting)
         }
     }
 
@@ -307,6 +311,8 @@ class StoryStore internal constructor(
     data class IngestResult(
         val newItems: Int,
         val newStoryIds: List<String>,
+        /** Stories already read that only now count, because a second outlet carries them ([countsInAnalysis]). */
+        val nowCountingIds: List<String> = emptyList(),
     )
 
     companion object {

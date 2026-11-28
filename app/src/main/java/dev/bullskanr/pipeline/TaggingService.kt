@@ -11,13 +11,12 @@ import dev.bullskanr.ml.engine.HostedException
 import dev.bullskanr.ml.engine.LiteRtLmEngine
 import dev.bullskanr.ml.engine.LlmEngine
 import dev.bullskanr.ml.engine.Providers
+import dev.bullskanr.ml.tagger.BatchResult
 import dev.bullskanr.ml.tagger.BatchTagger
 import dev.bullskanr.ml.tagger.ItemTagger
 import dev.bullskanr.ml.tagger.MacroInput
-import dev.bullskanr.ml.tagger.MacroParse
 import dev.bullskanr.ml.tagger.MacroTagger
 import dev.bullskanr.ml.tagger.TagInput
-import dev.bullskanr.ml.tagger.TagParse
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.async
@@ -320,15 +319,27 @@ class TaggingService internal constructor(
                         break
                     }
                     progress("Reading ${i + 1}/${queue.size}: ${if (story.symbol == MACRO_SYMBOL) "market news" else story.symbol}")
-                    val updated =
+                    val read =
                         if (story.symbol == MACRO_SYMBOL) {
                             tagMacro(macroTagger, story, engine.description)
                         } else {
                             tagStock(itemTagger, story, names, engine.description)
                         }
-                    // ItemTagger/MacroTagger catch Throwable; check cancellation before persisting a bogus failure attempt.
+                    // ItemTagger/MacroTagger catch Throwable; check cancellation before acting on what may be a cancelled call.
                     currentCoroutineContext().ensureActive()
-                    record(updated, tally, onPhone = true)
+                    when (read) {
+                        is PhoneRead.Read -> {
+                            record(read.story, tally, onPhone = true)
+                        }
+
+                        // The model never answered: no story is charged an attempt (a failing GPU would otherwise turn
+                        // the whole backlog neutral within two runs). The rest waits for the next run.
+                        is PhoneRead.EngineFailed -> {
+                            loadError = read.detail
+                            note("⚠ News not read: on-device model failed (${read.detail})")
+                            break
+                        }
+                    }
                 }
             }
         } catch (e: CancellationException) {
@@ -427,24 +438,10 @@ class TaggingService internal constructor(
                                 return@withPermit
                             }
                             try {
-                                val isMacro = batch.first().symbol == MACRO_SYMBOL
-                                if (isMacro) {
-                                    val r =
-                                        tagger.macro(
-                                            batch.map { MacroInput(it.title, it.body, it.source) },
-                                            deadlineMs = deadline,
-                                        )
-                                    r.gen?.let { env.addUsage(it.prefillTokens ?: 0, it.decodeTokens ?: 0) }
-                                    lock.withLock {
-                                        batch.forEachIndexed { i, s ->
-                                            val parse = r.byIndex[i]
-                                            record(
-                                                StoryTagUpdates.applyMacro(s, parse, r.gen?.text.orEmpty(), engine.description),
-                                                tally,
-                                                onPhone = false,
-                                            )
-                                            done += s.id
-                                        }
+                                if (batch.first().symbol == MACRO_SYMBOL) {
+                                    val r = tagger.macro(batch.map { MacroInput(it.title, it.body, it.source) }, deadlineMs = deadline)
+                                    keep(r, batch, tally, done, lock, note) { s, parse ->
+                                        StoryTagUpdates.applyMacro(s, parse, r.gen?.text.orEmpty(), engine.description)
                                     }
                                 } else {
                                     val r =
@@ -454,16 +451,8 @@ class TaggingService internal constructor(
                                             },
                                             deadlineMs = deadline,
                                         )
-                                    r.gen?.let { env.addUsage(it.prefillTokens ?: 0, it.decodeTokens ?: 0) }
-                                    lock.withLock {
-                                        batch.forEachIndexed { i, s ->
-                                            record(
-                                                StoryTagUpdates.applyStock(s, r.byIndex[i], r.gen?.text.orEmpty(), engine.description),
-                                                tally,
-                                                onPhone = false,
-                                            )
-                                            done += s.id
-                                        }
+                                    keep(r, batch, tally, done, lock, note) { s, parse ->
+                                        StoryTagUpdates.applyStock(s, parse, r.gen?.text.orEmpty(), engine.description)
                                     }
                                 }
                             } catch (e: HostedException) {
@@ -503,33 +492,61 @@ class TaggingService internal constructor(
         return Batched(queue.filter { it.id !in done }, stop.get(), yielded.get())
     }
 
+    /**
+     * Stores what a batch answered (bad answers included: they spend an attempt). Stories it never answered (reply cut
+     * off, a follow-up request failed) are left as they are, so they cost no attempt and the phone or the next run reads
+     * them. A follow-up failure is rethrown afterwards, to be handled like a failed batch.
+     */
+    private suspend fun <T> keep(
+        r: BatchResult<T>,
+        batch: List<StoryEntity>,
+        tally: Tally,
+        done: MutableSet<String>,
+        lock: Mutex,
+        note: (String) -> Unit,
+        update: (StoryEntity, T?) -> StoryEntity,
+    ) {
+        if (r.gens.isNotEmpty()) env.addUsage(r.promptTokens, r.completionTokens)
+        lock.withLock {
+            batch.forEachIndexed { i, s ->
+                if (i in r.unanswered) return@forEachIndexed
+                record(update(s, r.byIndex[i]), tally, onPhone = false)
+                done += s.id
+            }
+        }
+        r.error?.let { throw it }
+        if (r.unanswered.isNotEmpty()) note("Batch reply cut off: ${r.unanswered.size} stories not answered, left for later")
+    }
+
+    /** One story read on the phone: the row to store, or the engine's failure (then nothing is stored). */
+    private sealed interface PhoneRead {
+        data class Read(
+            val story: StoryEntity,
+        ) : PhoneRead
+
+        data class EngineFailed(
+            val detail: String,
+        ) : PhoneRead
+    }
+
     private suspend fun tagStock(
         tagger: ItemTagger,
         s: StoryEntity,
         names: Map<String, String>,
         model: String,
-    ): StoryEntity {
+    ): PhoneRead {
         val out = tagger.tag(TagInput(names[s.symbol] ?: s.symbol, s.symbol, s.source, s.title, s.body))
-        return StoryTagUpdates.applyStock(
-            s,
-            out.parse.takeIf { it is TagParse.Ok } ?: TagParse.Failed((out.parse as? TagParse.Failed)?.reason ?: out.error ?: "unknown"),
-            out.raw,
-            model,
-        )
+        out.error?.let { return PhoneRead.EngineFailed(it.take(MAX_ERROR_CHARS)) }
+        return PhoneRead.Read(StoryTagUpdates.applyStock(s, out.parse, out.raw, model))
     }
 
     private suspend fun tagMacro(
         tagger: MacroTagger,
         s: StoryEntity,
         model: String,
-    ): StoryEntity {
+    ): PhoneRead {
         val out = tagger.tag(s.title, s.body, s.source)
-        return StoryTagUpdates.applyMacro(
-            s,
-            out.parse.takeIf { it is MacroParse.Ok }
-                ?: MacroParse.Failed((out.parse as? MacroParse.Failed)?.reason ?: out.error ?: "unknown"),
-            out.raw,
-            model,
-        )
+        out.error?.let { return PhoneRead.EngineFailed(it.take(MAX_ERROR_CHARS)) }
+        return PhoneRead.Read(StoryTagUpdates.applyMacro(s, out.parse, out.raw, model))
     }
 }

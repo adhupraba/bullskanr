@@ -46,6 +46,16 @@ data class GenResult(
     val decodeTokens: Int?,
     val prefillTokensPerSec: Double?,
     val decodeTokensPerSec: Double?,
-)
+    /** Why the model stopped, as the provider said it ("stop", "length", …); null when the engine doesn't say. */
+    val finishReason: String? = null,
+) {
+    /** True when the output limit cut the answer off: whatever is missing from it was never answered, not answered badly. */
+    val cutOff: Boolean get() = finishReason == FINISH_LENGTH
+
+    companion object {
+        /** The finish reason OpenAI-compatible APIs give when the output limit was reached. */
+        const val FINISH_LENGTH = "length"
+    }
+}
 
 enum class BackendChoice { GPU, CPU }
