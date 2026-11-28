@@ -56,4 +56,3 @@ Released under the [MIT License](LICENSE). You can freely use, modify, fork, dis
 ## License
 
 Released under the [MIT License](LICENSE). You can freely use, modify, fork, distribute, and build on this project for personal or commercial purposes.
-

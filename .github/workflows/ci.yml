@@ -10,6 +10,10 @@ on:
 permissions:
   contents: read
 
+env:
+  # Prefer IPv4 on Ubuntu runners to avoid transient dual-stack repository resolution failures.
+  GRADLE_OPTS: -Djava.net.preferIPv4Stack=true
+
 concurrency:
   group: ci-${{ github.ref }}
   cancel-in-progress: true
@@ -39,15 +43,15 @@ jobs:
         uses: gradle/actions/setup-gradle@v6
 
       - name: Check formatting (Spotless / ktlint)
-        run: ./gradlew --no-daemon spotlessCheck
+        run: ./gradlew --no-daemon --stacktrace spotlessCheck
 
       - name: Run unit tests across all modules and Android Lint
         run: |
           python3 -m unittest discover -s scripts -p "test_*.py" -v
-          ./gradlew --no-daemon :core:test :tools:test :app:testDebugUnitTest :app:lintDebug :app:lintVitalRelease
+          ./gradlew --no-daemon --stacktrace :core:test :tools:test :app:testDebugUnitTest :app:lintDebug :app:lintVitalRelease
 
       - name: Verify unsigned split release APK build
-        run: ./gradlew --no-daemon :app:assembleRelease
+        run: ./gradlew --no-daemon --stacktrace :app:assembleRelease
 
       - name: Upload test and lint reports
         if: always()
