@@ -1,0 +1,37 @@
+#!/usr/bin/env bash
+# Records the app's Baseline Profile on the USB phone into app/src/main/baseline-prof.txt, then reinstalls release.
+#   scripts/baseline-profile.sh [rounds]     default 3 rounds of scripts/device/journeys.py
+#
+# Why: without a profile, the app's own code runs interpreted/JIT after every install until the phone's idle-time
+# compile (often a day later), so first scrolls on each screen drop frames.
+# How: the mechanism Jetpack Macrobenchmark's BaselineProfileRule uses (ART records the code that runs, and
+# "pm dump-profiles" writes it as text), driven over adb. Gradle's connected-test runner is deliberately not used:
+# it uninstalls the app after a run, which would wipe the phone's real data and Keystore keys. This only uses install -r.
+set -euo pipefail
+source "$(dirname "${BASH_SOURCE[0]}")/env.sh"
+ADB="${ADB:-$HOME/Android/Sdk/platform-tools/adb}"
+PKG=dev.bullskanr
+OUT="$ROOT/app/src/main/baseline-prof.txt"
+
+# Release without R8 (build type "profiling"), so the recorded names are readable; R8 maps them at release build.
+"${GRADLE[@]}" -q :app:assembleProfiling
+"$ADB" install -r "$ROOT/app/build/outputs/apk/profiling/app-profiling.apk"
+# Start from an empty profile with nothing precompiled, so everything the journeys run gets recorded.
+"$ADB" shell cmd package compile --reset "$PKG" >/dev/null
+python3 "$ROOT/scripts/device/journeys.py" "${1:-3}"
+
+# Flush the in-memory profile to disk (profileinstaller's receiver), then dump it as text.
+"$ADB" shell am broadcast -a androidx.profileinstaller.action.SAVE_PROFILE "$PKG/androidx.profileinstaller.ProfileInstallReceiver" >/dev/null
+sleep 2
+"$ADB" shell pm dump-profiles --dump-classes-and-methods "$PKG"
+TMP="$(mktemp)"
+"$ADB" shell cat "/data/misc/profman/$PKG-primary.prof.txt" | tr -d '\r' | grep -E '^[HSP]*L' | sort -u > "$TMP"
+if [[ $(grep -c "^[HSP]*Ldev/bullskanr/" "$TMP") -lt 100 ]]; then
+    echo "Profile looks empty ($(wc -l < "$TMP") lines); keeping the old $OUT" >&2
+    exit 1
+fi
+mv "$TMP" "$OUT"
+echo "Wrote $OUT: $(wc -l < "$OUT") rules, $(grep -c "^[HSP]*Ldev/bullskanr/" "$OUT") for app code"
+
+# Put the real release build back (with the new profile compiled at install).
+"$ROOT/scripts/install.sh"

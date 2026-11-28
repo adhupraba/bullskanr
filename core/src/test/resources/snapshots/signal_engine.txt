@@ -1,0 +1,29 @@
+INFY HOLD NEUTRAL score=0.1650 conf=0.6551 cov=0.667 cfg=v2-macro-per-force
+  fundamentals 0.1947 ev=1.000 | Q2 FY27: revenue ₹49,244 cr (+10.7% YoY), profit ₹7,838 cr (+6.3% YoY) | Net margin 15.9% (-66 bps YoY) | P/E 14.9 on TTM EPS ₹75.69
+  news 0.5236 ev=1.000 | ▲ Infosys first to reach CMMI AI Level 5 (Reuters, 8 outlets) | • Infosys H-1B approvals jump (Reuters)
+  insider -0.6362 ev=0.333 | Insiders sold ₹16 cr in 180d
+  ownership -0.1860 ev=0.620 | Promoter holding 13.90% (-0.62 pp since 2025-12-31) | No promoter shares pledged
+  macro -0.4588 ev=0.661 | ▼ US visa restrictions ↑: US doubles H-1B fee (Reuters)
+  regime 0.0464 ev=0.093 | Market mood: neutral | India VIX 17.7 (+5% in 5d) | Nifty 20-day +1.9% | Foreign investors net +4,479 cr (5d)
+  note: Price already fell 3.5% since “US doubles H-1B fee”
+  note: Large position: 29% of your holdings (guideline 25%); not trimming while the outlook isn't negative
+  note: P&L -13.1% (avg ₹1300.00 → ₹1130.00)
+  reaction: move=-0.0350 sigma=0.0117 'US doubles H-1B fee'
+RELIANCE HOLD BULLISH score=0.5748 conf=0.6730 cov=1.000 cfg=v2-macro-per-force
+  fundamentals 0.7344 ev=1.000 | Q2 FY27: revenue ₹332,861 cr (+28.6% YoY), profit ₹29,550 cr (+33.8% YoY) | Net margin 8.9% (+34 bps YoY) | P/E 22.6 on TTM EPS ₹60.68
+  news 0.5755 ev=0.959 | ▲ Reliance retail arm posts record festive sales (Reuters, 3 outlets)
+  insider 0.0000 ev=0.000 | No open-market insider trades in 180d
+  ownership 0.0930 ev=0.310 | Promoter holding 50.44% (+0.31 pp since 2024-12-31) | No promoter shares pledged
+  macro -0.2944 ev=0.405 | ▼ crude oil ↑: Brent jumps 7% on Gulf strikes (Mint)
+  regime 0.0464 ev=0.093 | Market mood: neutral | India VIX 17.7 (+5% in 5d) | Nifty 20-day +1.9% | Foreign investors net +4,479 cr (5d)
+  note: Already 71% of your holdings (cap 15%), so not adding
+  note: Large position: 71% of your holdings (guideline 25%); not trimming while the outlook isn't negative
+  note: P&L +9.9% (avg ₹1250.00 → ₹1373.90)
+HDFCBANK WATCH NEUTRAL score=0.1438 conf=0.2666 cov=1.000 cfg=v2-macro-per-force
+  fundamentals 0.1509 ev=1.000 | Q2 FY27: revenue ₹95,132 cr (+9.4% YoY), profit ₹20,700 cr (+5.6% YoY) | Net margin 21.8% (-78 bps YoY) | P/E 16.3 on TTM EPS ₹52.03
+  news 0.1467 ev=0.293 | ▲ Banking index zooms 18% in a month (Reuters)
+  insider 0.0000 ev=0.000 | No open-market insider trades in 180d
+  ownership 0.0000 ev=0.000 | No promoter group (widely held)
+  macro 0.0000 ev=0.000 | No macro events affecting this sector recently
+  regime 0.0464 ev=0.093 | Market mood: neutral | India VIX 17.7 (+5% in 5d) | Nifty 20-day +1.9% | Foreign investors net +4,479 cr (5d)
+  note: Low confidence (27%): limited data

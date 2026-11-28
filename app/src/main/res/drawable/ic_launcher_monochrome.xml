@@ -1,0 +1,21 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Single-colour layer for Android 13+ themed icons (system tints it): same bull, viewfinder and scan line. -->
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="108dp" android:height="108dp"
+    android:viewportWidth="108" android:viewportHeight="108">
+    <path android:strokeColor="#FF000000" android:strokeWidth="2.2"
+        android:strokeLineCap="round" android:strokeLineJoin="round" android:fillColor="#00000000"
+        android:pathData="M29.5,38.5V31.5H36.5 M78.5,38.5V31.5H71.5 M29.5,73.5V80.5H36.5 M78.5,73.5V80.5H71.5" />
+    <group android:pivotX="54" android:pivotY="54" android:scaleX="0.76" android:scaleY="0.76"
+        android:translateY="2">
+        <group>
+            <clip-path android:pathData="M0,0h108v62.5h-108z" />
+            <path android:fillType="evenOdd" android:fillColor="#FF000000" android:pathData="M54,42.5C56.5,41.5 59,40 62,39C69,37.5 74.5,33.5 75.5,25C80.5,32 80,42 70.5,46C75,45 79.5,45.5 82.5,48C79,52 74.5,53 70,52.5C69.5,59 67,64 63.5,68.5C64.8,72.5 64.5,78 61.5,81C59.5,83 57,83.6 54,83.6C51,83.6 48.5,83 46.5,81C43.5,78 43.2,72.5 44.5,68.5C41,64 38.5,59 38,52.5C33.5,53 29,52 25.5,48C28.5,45.5 33,45 37.5,46C28,42 27.5,32 32.5,25C33.5,33.5 39,37.5 46,39C49,40 51.5,41.5 54,42.5Z M58.2,58.8L66.2,55L64.4,60Z M49.8,58.8L41.8,55L43.6,60Z M51.2,75.5L47.6,77.6L48.6,79.4L51.6,77.6Z M56.8,75.5L60.4,77.6L59.4,79.4L56.4,77.6Z" />
+        </group>
+        <group>
+            <clip-path android:pathData="M0,64.4h108v2.5h-108zM0,68.35h108v2.22h-108zM0,72.02h108v1.94h-108zM0,75.41h108v1.66h-108zM0,78.52h108v1.38h-108zM0,81.35h108v1.1h-108zM0,83.9h108v0.82h-108zM0,86.17h108v0.54h-108z" />
+            <path android:fillType="evenOdd" android:fillColor="#FF000000" android:pathData="M54,42.5C56.5,41.5 59,40 62,39C69,37.5 74.5,33.5 75.5,25C80.5,32 80,42 70.5,46C75,45 79.5,45.5 82.5,48C79,52 74.5,53 70,52.5C69.5,59 67,64 63.5,68.5C64.8,72.5 64.5,78 61.5,81C59.5,83 57,83.6 54,83.6C51,83.6 48.5,83 46.5,81C43.5,78 43.2,72.5 44.5,68.5C41,64 38.5,59 38,52.5C33.5,53 29,52 25.5,48C28.5,45.5 33,45 37.5,46C28,42 27.5,32 32.5,25C33.5,33.5 39,37.5 46,39C49,40 51.5,41.5 54,42.5Z M58.2,58.8L66.2,55L64.4,60Z M49.8,58.8L41.8,55L43.6,60Z M51.2,75.5L47.6,77.6L48.6,79.4L51.6,77.6Z M56.8,75.5L60.4,77.6L59.4,79.4L56.4,77.6Z" />
+        </group>
+    </group>
+    <path android:fillColor="#FF000000" android:pathData="M0,61.56h108v1.8h-108z" />
+</vector>

@@ -1,0 +1,211 @@
+package dev.bullskanr.lab
+
+import dev.bullskanr.ml.tagger.EventType
+import dev.bullskanr.ml.tagger.TagInput
+
+/**
+ * SYNTHETIC benchmark items. Companies are fictional; the events mimic common
+ * Indian-market news types so we can score the on-device model's tagging.
+ * expectedSign: +1 positive, -1 negative, 0 neutral.
+ */
+data class LabFixture(
+    val input: TagInput,
+    val expectedSign: Int,
+    val expectedEvent: EventType,
+)
+
+object LabFixtures {
+    private fun f(
+        co: String,
+        sym: String,
+        src: String,
+        title: String,
+        body: String,
+        sign: Int,
+        ev: EventType,
+    ) = LabFixture(TagInput(co, sym, src, title, body), sign, ev)
+
+    val all: List<LabFixture> =
+        listOf(
+            f(
+                "Vardhan Cables Ltd",
+                "VARDHANCAB",
+                "NSE filing",
+                "Vardhan Cables Q2 net profit jumps 42% YoY to ₹318 crore, beats estimates",
+                "Revenue from operations rose 27% to ₹2,410 crore. EBITDA margin expanded 180 bps to 14.2%. Board declared interim dividend of ₹6 per share.",
+                1,
+                EventType.RESULTS,
+            ),
+            f(
+                "Sahyadri Pharma Ltd",
+                "SAHYPHARMA",
+                "Economic Times",
+                "USFDA issues warning letter to Sahyadri Pharma's Goa plant",
+                "The plant contributes about 30% of the company's US revenue. The regulator cited data integrity lapses observed during a March inspection.",
+                -1,
+                EventType.REGULATORY_ACTION,
+            ),
+            f(
+                "Konark Infra Projects Ltd",
+                "KONARKINFRA",
+                "BSE filing",
+                "Konark Infra bags ₹2,150 crore order from NHAI for expressway package",
+                "The order is about 0.6x of FY26 revenue and is to be executed over 30 months.",
+                1,
+                EventType.ORDER_WIN,
+            ),
+            f(
+                "Meghdoot Finance Ltd",
+                "MEGHFIN",
+                "NSE SAST disclosure",
+                "Promoter pledge in Meghdoot Finance rises to 38% from 21%",
+                "Promoter group entities created fresh pledge on 1.9 crore shares in favour of a NBFC lender.",
+                -1,
+                EventType.PLEDGE_INCREASE,
+            ),
+            f(
+                "Ashoka Auto Components Ltd",
+                "ASHOKAAUTO",
+                "NSE insider trading disclosure (SEBI PIT)",
+                "Promoter acquires 4.5 lakh shares of Ashoka Auto Components via open market",
+                "Managing Director and promoter bought shares worth ₹31 crore between Oct 3 and Oct 9, raising promoter holding to 61.2%.",
+                1,
+                EventType.PROMOTER_BUY,
+            ),
+            f(
+                "Tarang Telecom Ltd",
+                "TARANGTEL",
+                "Telegram channel",
+                "TARANGTEL 🚀🚀 multibagger, target ₹500 in 2 weeks, operator buying, BUY NOW before upper circuit",
+                "Insider sources say big news coming. Don't miss.",
+                0,
+                EventType.RUMOR_TIP,
+            ),
+            f(
+                "Narmada Chemicals Ltd",
+                "NARMADACHEM",
+                "Mint",
+                "Global brokerage downgrades Narmada Chemicals to 'sell', cuts target by 25% on China dumping",
+                "Analysts expect gross margins to compress as Chinese agrochemical intermediates flood the market.",
+                -1,
+                EventType.RATING_DOWNGRADE,
+            ),
+            f(
+                "Bharatpur Steel Ltd",
+                "BHARATSTEEL",
+                "NSE bulk deal data",
+                "Block deal: 2.1% equity of Bharatpur Steel changes hands; foreign fund exits",
+                "A Singapore-based fund sold its entire stake at a 4% discount to the previous close. Domestic mutual funds were buyers.",
+                0,
+                EventType.BULK_BLOCK_DEAL,
+            ),
+            f(
+                "Indus Water Tech Ltd",
+                "INDUSWATER",
+                "BSE filing",
+                "Indus Water Tech board approves buyback of shares at ₹850, a 22% premium",
+                "The buyback size is ₹400 crore via the tender offer route.",
+                1,
+                EventType.DIVIDEND_BUYBACK,
+            ),
+            f(
+                "Ganga Retail Ventures Ltd",
+                "GANGARETAIL",
+                "Business Standard",
+                "Ganga Retail CFO resigns citing personal reasons; second senior exit this quarter",
+                "The company's chief operating officer had resigned in August. The board has appointed an interim CFO.",
+                -1,
+                EventType.MANAGEMENT_CHANGE,
+            ),
+            f(
+                "Shivalik Power Ltd",
+                "SHIVPOWER",
+                "NSE filing",
+                "Shivalik Power launches ₹3,000 crore QIP at floor price of ₹412",
+                "The floor price is at a 6% discount to the last close. Proceeds will be used to fund capex for a 1 GW solar project.",
+                -1,
+                EventType.FUNDRAISE_DILUTION,
+            ),
+            f(
+                "Kaveri Foods Ltd",
+                "KAVERIFOODS",
+                "Moneycontrol",
+                "Kaveri Foods to acquire regional snacks brand for ₹640 crore in all-cash deal",
+                "Management says the acquisition will be EPS-accretive from year one and adds 900 distributors.",
+                1,
+                EventType.M_AND_A,
+            ),
+            f(
+                "Rajhans Textiles Ltd",
+                "RAJHANSTEX",
+                "SEBI order",
+                "SEBI bars Rajhans Textiles promoters from markets for two years over fund diversion",
+                "The forensic audit found ₹210 crore was routed to related entities. The company has been directed to recover the funds.",
+                -1,
+                EventType.REGULATORY_ACTION,
+            ),
+            f(
+                "Pinnacle Software Ltd",
+                "PINNACLESW",
+                "Economic Times",
+                "Pinnacle Software cuts FY27 revenue growth guidance to 3-5% from 7-9%",
+                "Management cited deferred client decisions in BFSI and slower discretionary spending in the US.",
+                -1,
+                EventType.GUIDANCE,
+            ),
+            f(
+                "Deccan Cement Ltd",
+                "DECCANCEM",
+                "Reuters",
+                "Cement demand in south India seen rising 8% this fiscal on infrastructure push",
+                "Industry body says prices have firmed by ₹10-15 per bag in October.",
+                1,
+                EventType.MACRO_SECTOR,
+            ),
+            f(
+                "Malabar Logistics Ltd",
+                "MALABARLOG",
+                "NSE SAST disclosure",
+                "Promoters of Malabar Logistics release entire pledged shareholding",
+                "Pledged shares fall to nil from 14% after repayment of promoter-level debt.",
+                1,
+                EventType.PLEDGE_DECREASE,
+            ),
+            f(
+                "Sindhu Hospitals Ltd",
+                "SINDHUHOSP",
+                "NSE insider trading disclosure (SEBI PIT)",
+                "Sindhu Hospitals director sells 2 lakh shares worth ₹19 crore",
+                "The non-executive director sold shares in the open market; promoter holding is unchanged.",
+                -1,
+                EventType.INSIDER_SELL,
+            ),
+            f(
+                "Aravalli Mining Ltd",
+                "ARAVALLIMIN",
+                "Hindu BusinessLine",
+                "Aravalli Mining wins arbitration award of ₹780 crore against state power utility",
+                "The award amounts to nearly 15% of the company's market capitalisation; the utility may appeal.",
+                1,
+                EventType.LITIGATION,
+            ),
+            f(
+                "Chandra Paints Ltd",
+                "CHANDRAPNT",
+                "NSE filing",
+                "Chandra Paints board approves 1:1 bonus issue and stock split",
+                "Record date to be announced later.",
+                0,
+                EventType.DIVIDEND_BUYBACK,
+            ),
+            f(
+                "Hindustan Glassworks Ltd",
+                "HINDGLASS",
+                "Moneycontrol",
+                "Hindustan Glassworks Q2 profit falls 35% as gas costs bite; misses estimates",
+                "Revenue was flat at ₹1,120 crore. EBITDA margin contracted 420 bps. Management expects pressure to persist for two quarters.",
+                -1,
+                EventType.RESULTS,
+            ),
+        )
+}

@@ -1,0 +1,14 @@
+.gradle/
+build/
+local.properties
+.idea/
+*.iml
+*.litertlm
+captures/
+.kotlin/
+/data/
+# Session handoff notes for agents: holds the user's own settings and phone state. Local only.
+docs/HANDOFF.md
+.tools/
+.claude/settings.local.json
+__pycache__

@@ -1,0 +1,93 @@
+package dev.bullskanr.ui.stocks
+
+import dev.bullskanr.data.db.ItemKind
+import dev.bullskanr.data.db.MACRO_SYMBOL
+import dev.bullskanr.data.db.StorySummary
+import kotlin.test.Test
+import kotlin.test.assertEquals
+import kotlin.test.assertTrue
+
+class StocksViewModelTest {
+    private val baseTime = 1_732_720_000_000L
+
+    private fun macroStory(
+        id: String,
+        title: String,
+        factorsJson: String?,
+        lastSeen: Long = baseTime,
+    ) = StorySummary(
+        id = id,
+        symbol = MACRO_SYMBOL,
+        kind = ItemKind.MACRO,
+        title = title,
+        url = "",
+        source = "Reuters",
+        firstSeen = lastSeen,
+        lastSeen = lastSeen,
+        coverage = 1,
+        sentiment = null,
+        materiality = null,
+        eventType = null,
+        credibility = 0.8,
+        factorsJson = factorsJson,
+        persistence = "TRANSIENT",
+        indiaRelevance = 0.7,
+        taggedAt = lastSeen,
+        taggedBy = "llm",
+        tagError = null,
+    )
+
+    @Test fun `marketEvents formats factor directions and preserves lastSeen`() {
+        val stories =
+            listOf(
+                macroStory(
+                    id = "m1",
+                    title = "Brent jumps as rupee eases",
+                    factorsJson =
+                        """[{"factor":"crude_oil","direction":0.8,"magnitude":0.7},{"factor":"inr_strength","direction":-0.5,"magnitude":0.6}]""",
+                    lastSeen = baseTime - 3_600_000L,
+                ),
+                macroStory(
+                    id = "m2",
+                    title = "RBI holds policy rate",
+                    factorsJson = """[{"factor":"rates_india","direction":0.2,"magnitude":0.4}]""",
+                    lastSeen = baseTime - 7_200_000L,
+                ),
+            )
+        val events = StocksViewModel.marketEvents(stories)
+        assertEquals(
+            listOf(
+                MacroEventUi(
+                    id = "m1",
+                    title = "Brent jumps as rupee eases",
+                    shocksText = "crude oil up, rupee strength down",
+                    lastSeen = baseTime - 3_600_000L,
+                ),
+                MacroEventUi(
+                    id = "m2",
+                    title = "RBI holds policy rate",
+                    shocksText = "Indian interest rates up",
+                    lastSeen = baseTime - 7_200_000L,
+                ),
+            ),
+            events,
+        )
+    }
+
+    @Test fun `marketEvents filters out empty, null and unparseable factor payloads`() {
+        val stories =
+            listOf(
+                macroStory("null-json", "No factors", factorsJson = null),
+                macroStory("empty-array", "Empty array", factorsJson = "[]"),
+                macroStory("bad-json", "Malformed", factorsJson = "{not json"),
+                macroStory("unknown-factor", "Unknown factor", factorsJson = """[{"factor":"unknown","direction":1.0,"magnitude":0.5}]"""),
+                macroStory("missing-fields", "Missing numbers", factorsJson = """[{"factor":"crude_oil"}]"""),
+                macroStory("valid", "FII inflows surge", factorsJson = """[{"factor":"fii_flows","direction":0.9,"magnitude":0.8}]"""),
+            )
+        val events = StocksViewModel.marketEvents(stories)
+        assertEquals(1, events.size)
+        assertEquals("valid", events.single().id)
+        assertEquals("foreign investor inflows up", events.single().shocksText)
+        assertTrue(events.single().lastSeen == baseTime)
+    }
+}

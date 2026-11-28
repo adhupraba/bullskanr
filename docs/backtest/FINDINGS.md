@@ -1,0 +1,42 @@
+# Scoring validation, 28 Nov 2026
+
+Walk-forward backtest (`tools backtest`, `tools tune`) on the Nifty 200, monthly rebalance, Dec 2023 – Nov 2026
+(6,455 stock-months). News and macro are not in the backtest (no historical tagged news); every other component is,
+using only data public before each date. Rank IC = Spearman of score vs next-period return over the Nifty 50.
+
+## What holds up
+
+| Signal | 3-month IC | 6-month IC | Notes |
+|---|---|---|---|
+| Combined score | 0.048 (t 3.2) | 0.062 (t 3.2) | Top quintile +7.8% vs index over 6 months |
+| Ownership component | 0.039 | 0.045 (t 3.7) | Positive in both halves |
+| Insider component | 0.005 | 0.064 (t 2.2) | Net insider selling preceded underperformance in both halves |
+| Revenue growth (feature) | 0.042 | 0.062 (t 3.3) | Positive in both halves |
+
+The walk-forward tuner kept the hand-set weights: tuned weights scored worse out of sample (IC 0.040 vs 0.049).
+
+## What does not
+
+- **Momentum** (12-1, 6-1, 3-month): negative or unstable, so it was not added.
+- **The negative side of the score.** Over 6 months, Avoid stocks beat Watch stocks (+5.1% vs +2.1%) in both halves.
+  Weak-growth and pledge-driven Avoids did not underperform; only insider selling did. Changing the loss penalty
+  and requiring two negative sources were each tested on both halves and did not help consistently, so the scorer was
+  left as it was. Treat Avoid, Trim and Sell as caution flags, and track them live (IMPROVEMENT_PLAN phase 7).
+- **Signal strength depends on the period.** Dec 2023 – May 2025 had almost no edge (6-month IC 0.01); Jun 2025 –
+  Nov 2026 had a strong one (IC 0.14, quintiles 2.0% → 12.9%).
+
+## Decision-rule changes made (config v1-decision-rules; scores unchanged)
+
+- Concentration trims only when the outlook is negative; otherwise it is a "large position" note. Weights are
+  measured against the holdings entered in the app, often only part of someone's savings.
+- Trim and Avoid need minConfidence, like Buy, Add and Sell.
+- Hysteresis: an existing verdict keeps its cut-off loosened by 0.05, so verdicts don't flip (and notify) on noise.
+- Verdicts are re-evaluated from stored data right after a holding, horizon or sector edit (`pipeline/Rescorer`).
+
+## Macro fix (config v2-macro-per-force)
+
+The macro component summed every world-news story of the last 30 days, then squashed the total with tanh. Several
+articles about one move (an RBI hike) counted several times, so on a busy news day every sector pinned at ±1 and the
+sector exposures stopped mattering (on the phone, 6 of 7 stocks sat at the cap). Now each force counts once: its
+move is the reliability-weighted average of its reports, and its strength comes from the most reliable report. One
+report per force scores exactly as before. Not backtested (no macro history); the weight is unchanged.
