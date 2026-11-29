@@ -1,19 +1,18 @@
 #!/usr/bin/env bash
-# Builds the release APK for the USB-connected phone's ABI and installs it, keeping app data (install -r).
+# Builds the dev app for the USB-connected phone's ABI and installs it, keeping its data (install -r).
 #
-# Uses release signing when SIGNING_* env vars or keystore.properties are present, else passes -PallowDebugSigning=true
-# for local USB development so sideloading keeps existing debug-signed device data intact.
+# The dev app (build type "dev": id dev.bullskanr.dev, "BullSkanr Dev", debug key) is optimised like release but is a
+# separate app from prod (dev.bullskanr, release key, GitHub Releases): both install side by side, each with its own
+# data, and this script never touches prod.
+# Installs for the phone's current user only: plain "adb install" installs for every user on the phone, and a copy left
+# in another user keeps the package and its signing key registered after the app is uninstalled from the launcher.
 # Installs the matching dex metadata (.dm) alongside the split APK so ART compiles the Baseline Profile at install time.
 set -euo pipefail
 source "$(dirname "${BASH_SOURCE[0]}")/env.sh"
 ADB="${ADB:-$HOME/Android/Sdk/platform-tools/adb}"
-APK_DIR="$ROOT/app/build/outputs/apk/release"
-
-GRADLE_ARGS=(-q :app:assembleRelease)
-if [[ -z "${SIGNING_KEYSTORE_PATH:-}" && ! -f "$ROOT/keystore.properties" ]]; then
-    GRADLE_ARGS+=("-PallowDebugSigning=true")
-fi
-"${GRADLE[@]}" "${GRADLE_ARGS[@]}"
+PKG=dev.bullskanr.dev
+APK_DIR="$ROOT/app/build/outputs/apk/dev"
+"${GRADLE[@]}" -q :app:assembleDev
 
 SDK="$("$ADB" shell getprop ro.build.version.sdk | tr -d '\r')"
 ABI="$("$ADB" shell getprop ro.product.cpu.abi | tr -d '\r')"
@@ -37,9 +36,9 @@ print(apk, dm)
 PY
 )"
 if [[ -n "$DM" ]]; then
-    "$ADB" install-multiple -r "$APK_DIR/$APK" "$APK_DIR/$DM"
+    "$ADB" install-multiple -r --user current "$APK_DIR/$APK" "$APK_DIR/$DM"
 else
-    "$ADB" install -r "$APK_DIR/$APK"
+    "$ADB" install -r --user current "$APK_DIR/$APK"
 fi
 # Expect "status=speed-profile ... reason=install-dm".
-"$ADB" shell dumpsys package dexopt | grep -A2 "\[dev.bullskanr\]" | grep -o "status=[^]]*\] \[reason=[^]]*" || true
+"$ADB" shell dumpsys package dexopt | grep -A2 "\[$PKG\]" | grep -o "status=[^]]*\] \[reason=[^]]*" || true

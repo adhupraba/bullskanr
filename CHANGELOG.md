@@ -7,6 +7,19 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+- Separate dev app for local builds: "BullSkanr Dev" (`dev.bullskanr.dev`, signed with the debug key) installs beside the prod app with its own data; `scripts/install.sh` builds and installs it.
+
+### Changed
+
+- Prod builds (`dev.bullskanr`) are signed only with the release key; local builds can no longer use the prod app id.
+- `scripts/install.sh` installs for the phone's current user only, so no copy lingers in other users after an uninstall.
+
+### Fixed
+
+- GitHub Release APKs failing to install (`INSTALL_FAILED_UPDATE_INCOMPATIBLE`) over a locally built, debug-signed copy of the app, including one left installed in another user on the phone.
+
 ## [1.0.0] - 2026-11-29
 
 ### Added

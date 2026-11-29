@@ -41,7 +41,7 @@ that many reviewers.
 - [x] SEC-06 Story links open any URI scheme (Minor) (2081532)
 - [x] SEC-07 Device-to-device transfer copies app data; key "saved" but undecryptable (Minor, ×2) (2081532)
 - [x] SEC-08 Custom provider's key follows a base-URL change (Minor) (2081532)
-- [ ] SEC-09 Release build signed with the debug keystore (Minor; deferred: keep debug signing for personal sideloading per user)
+- [x] SEC-09 Release build signed with the debug keystore (Minor; fixed 29 Nov 2026: prod `dev.bullskanr` is signed only with the release key in CI; local builds are the separate dev app `dev.bullskanr.dev` with the debug key)
 - [x] SEC-11 Cookie jar too loose; XBRL URLs fetched from any host (Minor, ×2) (2081532)
 - [x] UI-10 "Replace" deletes the hosted API key immediately (Minor) (2081532)
 

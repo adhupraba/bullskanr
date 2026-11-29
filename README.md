@@ -16,9 +16,13 @@ Suggestions are decision support, not investment advice.
 
 ```sh
 scripts/check.sh      # format check, unit tests, release build
-scripts/install.sh    # build and install the release APK on the USB-connected phone (keeps data)
+scripts/install.sh    # build and install the dev app on the USB-connected phone (keeps its data)
 ./gradlew spotlessApply   # format all code
 ```
+
+Local builds are a separate **dev app** ("BullSkanr Dev", `dev.bullskanr.dev`, signed with the debug key), installed
+beside the **prod app** from GitHub Releases ("BullSkanr", `dev.bullskanr`, signed with the release key). Each has
+its own data, and neither can update or replace the other.
 
 Code layout, conventions and rules for contributors and coding agents: [AGENTS.md](AGENTS.md).
 Release history: [CHANGELOG.md](CHANGELOG.md).
@@ -43,6 +47,8 @@ Download it from the **Model** tab (Hugging Face, no account; about 3 GB, Wi-Fi 
 ```sh
 adb push gemma-4-E4B-it-gpu.litertlm /sdcard/Android/data/dev.bullskanr/files/models/
 ```
+
+(For the dev app, use `/sdcard/Android/data/dev.bullskanr.dev/files/models/`.)
 
 Then tap **Rescan** on the Model tab. A file with a catalog name (like the one above) must be the official file: it
 is checked against the catalog's SHA-256 once, before its first load. Any other file is only used after you select it

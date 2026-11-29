@@ -24,7 +24,7 @@ suggests Buy / Add / Hold / Trim / Sell / Watch / Avoid.
 | Format some files (fast, no Gradle) | `scripts/ktlint.sh --format path/to/File.kt` |
 | Everything that must pass | `scripts/check.sh` (`--fix` formats first) |
 | Unit tests only | `./gradlew :core:test :tools:test :app:testDebugUnitTest` |
-| Install on the USB phone (keeps data) | `scripts/install.sh` |
+| Install the dev app on the USB phone (keeps its data) | `scripts/install.sh` |
 | Drive the phone (dump, tap, screenshot) | `scripts/device/ui.py` |
 
 `scripts/env.sh` picks the JDK: this machine's `~/.gradle/gradle.properties` may point at a removed Android Studio
@@ -105,8 +105,16 @@ AnalysisWorker progress (step + model in use) → WorkManager → WorkStatus →
 
 ## Validating on the phone
 
-The user validates on a USB-connected Pixel; install the release build yourself with `scripts/install.sh` and drive
-it with `adb` (`uiautomator dump`, `screencap`, `input tap/text`). The release build is not debuggable (no `run-as`).
+The user validates on a USB-connected Pixel; install the dev app yourself with `scripts/install.sh` and drive it with
+`adb` (`uiautomator dump`, `screencap`, `input tap/text`). Two separate apps exist, each with its own data:
+
+| | App id | Name | Signed with | Built by |
+|---|---|---|---|---|
+| Prod | `dev.bullskanr` | BullSkanr | release key (GitHub secrets) | GitHub Release workflow (`release` build type) |
+| Dev | `dev.bullskanr.dev` | BullSkanr Dev | this laptop's debug key | `scripts/install.sh` (`dev` build type; `debug` and `profiling` use the dev id too) |
+
+The dev build is optimised like release and is not debuggable (no `run-as`). Never install a local build as
+`dev.bullskanr`: a different key there blocks every GitHub Release update until the prod app is uninstalled.
 The phone holds the user's real data and settings: note the Model tab state first and restore anything you change.
 Run logs (Schedule → Recent runs → Show steps; "Show technical log" for raw text) are the evidence for pipeline
 changes. Helpers: `scripts/device/ui.py` (dump, tap, swipe, screenshots) and `scripts/device/frames.py`

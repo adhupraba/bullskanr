@@ -11,7 +11,7 @@ import os, subprocess, sys, time
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import ui  # noqa: E402  (scripts/device/ui.py)
 
-PKG = "dev.bullskanr"
+PKG = "dev.bullskanr.dev"  # the dev app that scripts/install.sh puts on the phone
 
 
 def sh(*a):

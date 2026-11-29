@@ -46,7 +46,12 @@ val releaseSigningProps: Map<String, String>? =
         }
     }
 
-val allowDebugSigning = findProperty("allowDebugSigning")?.toString()?.toBooleanStrictOrNull() == true
+// Dev app (scripts/install.sh): its own id, name and key (the debug key), so it never updates or replaces the prod app
+// (dev.bullskanr, release key, GitHub Releases) and both can be installed side by side with separate data.
+val devIdSuffix = ".dev"
+val devVersionSuffix = "-dev"
+val prodLabel = "BullSkanr"
+val devLabel = "BullSkanr Dev"
 
 val appVersionCode =
     (findProperty("versionCode") ?: findProperty("APP_VERSION_CODE"))
@@ -74,6 +79,7 @@ android {
         targetSdk = 37
         versionCode = appVersionCode
         versionName = appVersionName
+        manifestPlaceholders["appLabel"] = prodLabel
     }
 
     androidResources {
@@ -111,27 +117,38 @@ android {
     }
 
     buildTypes {
+        // Debug builds are dev builds too, so nothing signed with the debug key ever claims the prod id.
+        debug {
+            applicationIdSuffix = devIdSuffix
+            versionNameSuffix = devVersionSuffix
+            manifestPlaceholders["appLabel"] = devLabel
+        }
+        // Prod: the GitHub Release build. Signed only with the release key (CI secrets or keystore.properties);
+        // without one the APK stays unsigned.
         release {
             // R8 + resource shrinking: Compose is far smoother in an optimised, non-debuggable build.
             isMinifyEnabled = true
             isShrinkResources = true
             vcsInfo { include = false }
             proguardFiles(getDefaultProguardFile("proguard-android-optimize.txt"), "proguard-rules.pro")
-            signingConfig =
-                when {
-                    releaseSigningProps != null -> signingConfigs.getByName("release")
-                    allowDebugSigning -> signingConfigs.getByName("debug")
-                    else -> null
-                }
+            signingConfig = signingConfigs.findByName("release")
         }
-        // Release without R8, used only by scripts/baseline-profile.sh: the recorded profile then has readable class
-        // names, and R8 maps them onto the minified release build. Same id and key, so it installs over the app.
-        create("profiling") {
+        // Dev: what scripts/install.sh puts on the USB phone. Optimised exactly like release, so it shows real
+        // performance, but with the dev id, name and key.
+        create("dev") {
             initWith(getByName("release"))
+            applicationIdSuffix = devIdSuffix
+            versionNameSuffix = devVersionSuffix
+            manifestPlaceholders["appLabel"] = devLabel
+            signingConfig = signingConfigs.getByName("debug")
+            matchingFallbacks += "release"
+        }
+        // Dev without R8, used only by scripts/baseline-profile.sh: the recorded profile then has readable class
+        // names, and R8 maps them onto the minified builds. Same id and key as dev, so it installs over the dev app.
+        create("profiling") {
+            initWith(getByName("dev"))
             isMinifyEnabled = false
             isShrinkResources = false
-            signingConfig = signingConfigs.findByName("release") ?: signingConfigs.getByName("debug")
-            matchingFallbacks += "release"
         }
     }
 
